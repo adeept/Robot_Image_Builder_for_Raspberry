@@ -1,0 +1,7 @@
+# build output
+release-assets/
+pi-gen/work/
+pi-gen/deploy/
+pi-gen/stage-adeept/01-robot/files/robot/
+__pycache__/
+*.pyc

@@ -1,0 +1,21 @@
+# Build Robot Image (calling workflow) — copy to <robot-repo>/.github/workflows/build-image.yml
+name: Build Robot Image
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  image:
+    uses: adeept/Robot_Image_Builder_for_Raspberry/.github/workflows/build-robot-image.yml@main
+    with:
+      image_name: adeept-raspclaws-metal
+      # robot_ref: ""            # default: the ref that triggered the workflow
+      # install_script: install.py
+      # publish: true
+    # Optional: uncomment to override product defaults from packaging/image.env
+    # secrets: inherit

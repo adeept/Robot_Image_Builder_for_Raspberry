@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Adeept Robot Wi-Fi Setup</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", Roboto, sans-serif; margin: 0; background: #f4f6f8; color: #222; }
+  .wrap { max-width: 520px; margin: 0 auto; padding: 20px 16px 40px; }
+  h1 { font-size: 20px; margin: 12px 0 4px; }
+  p.sub { color: #666; font-size: 14px; margin: 0 0 16px; }
+  .card { background: #fff; border-radius: 12px; padding: 16px; box-shadow: 0 1px 4px rgba(0,0,0,.08); margin-bottom: 14px; }
+  label { display: block; font-size: 13px; color: #555; margin: 10px 0 4px; }
+  input { width: 100%; box-sizing: border-box; padding: 10px 12px; font-size: 15px; border: 1px solid #ccd3da; border-radius: 8px; }
+  button { width: 100%; padding: 12px; font-size: 16px; border: 0; border-radius: 8px; background: #1a73e8; color: #fff; margin-top: 14px; }
+  button:disabled { background: #9bbcf3; }
+  .net { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; border: 1px solid #e2e7ec; border-radius: 8px; margin-top: 8px; font-size: 15px; cursor: pointer; }
+  .net:hover { background: #f0f6ff; border-color: #9bbcf3; }
+  .net small { color: #888; }
+  #status { font-size: 14px; margin-top: 10px; white-space: pre-wrap; word-break: break-word; }
+  .ok { color: #188038; } .err { color: #c5221f; } .info { color: #1a73e8; }
+  #list:empty::after { content: "Scanning..."; display: block; color: #888; font-size: 14px; padding: 8px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Adeept Robot Wi-Fi Setup</h1>
+  <p class="sub">Connect the robot to your 2.4 GHz / 5 GHz home Wi-Fi network.</p>
+
+  <div class="card">
+    <div style="font-weight:600;font-size:15px;">Nearby networks</div>
+    <div id="list"></div>
+    <button id="rescan" type="button" style="background:#eef2f7;color:#1a73e8;">Scan again</button>
+  </div>
+
+  <div class="card">
+    <label for="ssid">Wi-Fi name (SSID)</label>
+    <input id="ssid" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Your Wi-Fi name">
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="off" placeholder="Leave empty for open networks">
+    <button id="connect" type="button">Connect</button>
+    <div id="status" class="info"></div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const listEl = $("list"), statusEl = $("status"), connectBtn = $("connect"), ssidEl = $("ssid"), passEl = $("password");
+
+function setStatus(text, cls) { statusEl.textContent = text || ""; statusEl.className = cls || "info"; }
+
+async function loadScan() {
+  listEl.innerHTML = "";
+  try {
+    const r = await fetch("/api/scan", {cache: "no-store"});
+    const data = await r.json();
+    for (const n of data.networks) {
+      const div = document.createElement("div");
+      div.className = "net";
+      const name = document.createElement("span");
+      name.textContent = n.ssid;
+      const meta = document.createElement("small");
+      meta.textContent = (n.security && n.security !== "--" ? "🔒 " : "") + n.signal + "%";
+      div.appendChild(name); div.appendChild(meta);
+      div.onclick = () => { ssidEl.value = n.ssid; passEl.focus(); };
+      listEl.appendChild(div);
+    }
+    if (!data.networks.length) listEl.innerHTML = '<div class="net"><small>No networks found. Type the name below.</small></div>';
+  } catch (e) {
+    listEl.innerHTML = '<div class="net"><small>Scan failed. Type the name below.</small></div>';
+  }
+}
+
+async function pollStatus() {
+  try {
+    const r = await fetch("/api/status", {cache: "no-store"});
+    const s = await r.json();
+    if (s.state === "connecting") { setStatus(s.message || "Connecting...", "info"); connectBtn.disabled = true; }
+    else if (s.state === "connected") { setStatus(s.message, "ok"); connectBtn.disabled = false; }
+    else if (s.state === "error") { setStatus("Failed: " + s.message, "err"); connectBtn.disabled = false; }
+  } catch (e) { /* hotspot may be gone while switching networks */ }
+}
+
+connectBtn.onclick = async () => {
+  const ssid = ssidEl.value.trim();
+  if (!ssid) { setStatus("Please enter the Wi-Fi name.", "err"); return; }
+  connectBtn.disabled = true;
+  setStatus("Connecting to " + ssid + " ...", "info");
+  try {
+    const r = await fetch("/api/connect", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ssid: ssid, password: passEl.value})
+    });
+    const data = await r.json();
+    if (!data.ok) { setStatus(data.message || "Failed", "err"); connectBtn.disabled = false; }
+  } catch (e) {
+    setStatus("If the hotspot disappears, the robot joined your network. Otherwise reconnect to the hotspot and try again.", "info");
+  }
+};
+
+$("rescan").onclick = loadScan;
+loadScan();
+pollStatus();
+setInterval(pollStatus, 2000);
+</script>
+</body>
+</html>

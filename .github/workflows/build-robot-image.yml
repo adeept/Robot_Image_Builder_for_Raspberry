@@ -1,0 +1,340 @@
+name: Build Robot Image
+
+# Reusable workflow: builds a Raspberry Pi OS (Trixie, 64-bit, Lite) image
+# containing the calling robot repository, then publishes it as a GitHub Release.
+#
+# Called from a robot repository like this:
+#
+#   jobs:
+#     image:
+#       uses: adeept/Robot_Image_Builder_for_Raspberry/.github/workflows/build-robot-image.yml@v1
+#       with:
+#         image_name: adeept-raspclaws-metal
+#       secrets: inherit
+#
+on:
+  workflow_call:
+    inputs:
+      image_name:
+        description: "Image / release asset prefix, e.g. adeept-raspclaws-metal"
+        type: string
+        required: true
+      robot_ref:
+        description: "Ref of the calling robot repository to build (default: the ref that triggered the workflow)"
+        type: string
+        default: ""
+      install_script:
+        description: "Installer inside the robot repo, relative to the repo root"
+        type: string
+        default: "install.py"
+      pi_gen_ref:
+        description: "pi-gen ref to build with (arm64 branch, or pin a commit SHA)"
+        type: string
+        default: "arm64"
+      builder_ref:
+        description: "Ref of this builder repository to use"
+        type: string
+        default: "main"
+      publish:
+        description: "Publish a GitHub Release with the image"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+env:
+  BUILDER_REPOSITORY: adeept/Robot_Image_Builder_for_Raspberry
+  PI_GEN_REPOSITORY: RPi-Distro/pi-gen
+
+jobs:
+  build-image:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 350
+    outputs:
+      release_tag: ${{ steps.meta.outputs.release_tag }}
+      release_name: ${{ steps.meta.outputs.release_name }}
+      asset_name: ${{ steps.meta.outputs.asset_name }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+
+    steps:
+      - name: Checkout robot repository
+        uses: actions/checkout@v4
+        with:
+          path: robot
+          ref: ${{ inputs.robot_ref || github.ref }}
+          fetch-depth: 0
+
+      - name: Checkout image builder
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.BUILDER_REPOSITORY }}
+          ref: ${{ inputs.builder_ref }}
+          path: builder
+          fetch-depth: 1
+
+      - name: Checkout pi-gen
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.PI_GEN_REPOSITORY }}
+          ref: ${{ inputs.pi_gen_ref }}
+          path: pi-gen
+          fetch-depth: 1
+
+      - name: Load product defaults
+        shell: bash
+        env:
+          INPUT_IMAGE_NAME: ${{ inputs.image_name }}
+          INPUT_INSTALL_SCRIPT: ${{ inputs.install_script }}
+        run: |
+          set -euo pipefail
+
+          # Defaults, overridden by robot/packaging/image.env when present.
+          IMG_NAME="${INPUT_IMAGE_NAME}"
+          TARGET_HOSTNAME="raspclaws"
+          LOCALE_DEFAULT="en_US.UTF-8"
+          KEYBOARD_KEYMAP="us"
+          TIMEZONE_DEFAULT="Etc/UTC"
+          WPA_COUNTRY="CN"
+          FIRST_USER_PASS="raspberry"
+          FIRST_USER_NAME="adeept"
+          INSTALL_SCRIPT="${INPUT_INSTALL_SCRIPT}"
+          ROBOT_DIR="${GITHUB_REPOSITORY#*/}"
+          EXTRA_APT=""
+          HOTSPOT_SSID="Adeept_Robot"
+          HOTSPOT_PSK="12345678"
+
+          if [ -f robot/packaging/image.env ]; then
+            echo ">>> loading robot/packaging/image.env"
+            set -a
+            # shellcheck disable=SC1091
+            source robot/packaging/image.env
+            set +a
+          fi
+
+          # Validate values that end up inside quoted shell/config files.
+          if ! [[ "$IMG_NAME" =~ ^[a-z0-9][a-z0-9._-]*$ ]]; then
+            echo "Invalid image_name: $IMG_NAME" >&2; exit 1
+          fi
+          if ! [[ "$FIRST_USER_NAME" =~ ^[a-z][-a-z0-9_]*$ ]]; then
+            echo "FIRST_USER_NAME must match ^[a-z][-a-z0-9_]*$ : $FIRST_USER_NAME" >&2; exit 1
+          fi
+          if ! [[ "$FIRST_USER_PASS" =~ ^[A-Za-z0-9@#%+=._-]{6,32}$ ]]; then
+            echo "FIRST_USER_PASS must be 6-32 chars of [A-Za-z0-9@#%+=._-]" >&2; exit 1
+          fi
+          if ! [[ "$HOTSPOT_PSK" =~ ^[A-Za-z0-9@#%+=._-]{8,32}$ ]]; then
+            echo "HOTSPOT_PSK must be 8-32 chars of [A-Za-z0-9@#%+=._-]" >&2; exit 1
+          fi
+          if [ "${#HOTSPOT_SSID}" -gt 32 ]; then
+            echo "HOTSPOT_SSID must be at most 32 bytes" >&2; exit 1
+          fi
+
+          {
+            echo "IMG_NAME=${IMG_NAME}"
+            echo "TARGET_HOSTNAME=${TARGET_HOSTNAME}"
+            echo "LOCALE_DEFAULT=${LOCALE_DEFAULT}"
+            echo "KEYBOARD_KEYMAP=${KEYBOARD_KEYMAP}"
+            echo "TIMEZONE_DEFAULT=${TIMEZONE_DEFAULT}"
+            echo "WPA_COUNTRY=${WPA_COUNTRY}"
+            echo "FIRST_USER_NAME=${FIRST_USER_NAME}"
+            echo "FIRST_USER_PASS=${FIRST_USER_PASS}"
+            echo "INSTALL_SCRIPT=${INSTALL_SCRIPT}"
+            echo "ROBOT_DIR=${ROBOT_DIR}"
+            echo "EXTRA_APT=${EXTRA_APT}"
+            echo "HOTSPOT_SSID=${HOTSPOT_SSID}"
+            echo "HOTSPOT_PSK=${HOTSPOT_PSK}"
+          } >> "$GITHUB_ENV"
+
+      - name: Compute metadata
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          short_sha="$(git -C robot rev-parse --short=7 HEAD)"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            version="${GITHUB_REF_NAME}"
+            release_tag="${GITHUB_REF_NAME}"
+            release_name="${GITHUB_REF_NAME}"
+            prerelease="false"
+          else
+            branch_slug="$(printf '%s' "${GITHUB_REF_NAME:-detached}" | tr '/[:space:]' '-' | tr -cd '[:alnum:]._-')"
+            version="${branch_slug}-${short_sha}"
+            release_tag="${branch_slug}-latest"
+            release_name="${IMG_NAME} ${branch_slug} (${short_sha})"
+            prerelease="true"
+          fi
+          asset_name="${IMG_NAME}-${version}.img.xz"
+          {
+            echo "IMAGE_VERSION=${version}"
+            echo "ASSET_NAME=${asset_name}"
+            echo "RELEASE_TAG=${release_tag}"
+            echo "RELEASE_NAME=${release_name}"
+            echo "PRERELEASE=${prerelease}"
+          } >> "$GITHUB_ENV"
+          {
+            echo "asset_name=${asset_name}"
+            echo "release_tag=${release_tag}"
+            echo "release_name=${release_name}"
+            echo "prerelease=${prerelease}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Image version: ${version}"
+          echo "Asset: ${asset_name}"
+
+      - name: Free runner disk space
+        run: |
+          set -euxo pipefail
+          df -h
+          sudo rm -rf \
+            /usr/local/lib/android \
+            /usr/local/share/boost \
+            /usr/local/share/chromium \
+            /usr/share/dotnet \
+            /usr/share/miniconda \
+            /usr/share/swift \
+            /opt/ghc \
+            /usr/local/.ghcup \
+            /opt/hostedtoolcache \
+            /opt/az
+          sudo docker system prune -af --volumes || true
+          sudo apt-get clean
+          sudo rm -rf /var/lib/apt/lists/*
+          df -h
+
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xz-utils
+
+      - name: Prepare pi-gen customization
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Product stage + shared files
+          cp -R builder/pi-gen/stage-adeept pi-gen/stage-adeept
+          cp -R builder/files pi-gen/stage-adeept/files
+
+          # Robot source (without .git / CI files) into the product stage
+          mkdir -p pi-gen/stage-adeept/01-robot/files/robot
+          tar -C robot --exclude=./.git --exclude=./.github -cf - . \
+            | tar -C pi-gen/stage-adeept/01-robot/files/robot -xf -
+
+          # Stage scripts must be executable (git on Windows does not keep +x)
+          find pi-gen/stage-adeept -name '*.sh' -exec chmod +x {} +
+
+          # Only the product stage exports an image
+          touch pi-gen/stage2/SKIP_IMAGES
+
+          robot_sha="$(git -C robot rev-parse HEAD)"
+          pigen_sha="$(git -C pi-gen rev-parse HEAD)"
+          setup_sha="$(git ls-remote https://github.com/adeept/Adeept_RaspberryPi_Setup.git refs/heads/main | cut -f1)"
+          vision_sha="$(git ls-remote https://github.com/adeept/Adeept_RaspberryPi_Hardware_Vision.git refs/heads/main | cut -f1)"
+
+          cp builder/pi-gen/config.base pi-gen/config
+          cat >> pi-gen/config <<EOF
+
+          # ---- injected by build-robot-image.yml ----
+          export IMG_NAME="${IMG_NAME}"
+          export TARGET_HOSTNAME="${TARGET_HOSTNAME}"
+          export LOCALE_DEFAULT="${LOCALE_DEFAULT}"
+          export KEYBOARD_KEYMAP="${KEYBOARD_KEYMAP}"
+          export TIMEZONE_DEFAULT="${TIMEZONE_DEFAULT}"
+          export WPA_COUNTRY="${WPA_COUNTRY}"
+          export FIRST_USER_NAME="${FIRST_USER_NAME}"
+          export FIRST_USER_PASS='${FIRST_USER_PASS}'
+          export INSTALL_SCRIPT="${INSTALL_SCRIPT}"
+          export ROBOT_DIR="${ROBOT_DIR}"
+          export EXTRA_APT="${EXTRA_APT}"
+          export HOTSPOT_SSID="${HOTSPOT_SSID}"
+          export HOTSPOT_PSK="${HOTSPOT_PSK}"
+          export IMAGE_VERSION="${IMAGE_VERSION}"
+          export IMAGE_ROBOT_REPO="${GITHUB_REPOSITORY}"
+          export IMAGE_ROBOT_REF="${GITHUB_REF_NAME}"
+          export IMAGE_ROBOT_SHA="${robot_sha}"
+          export IMAGE_SETUP_SHA="${setup_sha}"
+          export IMAGE_VISION_SHA="${vision_sha}"
+          export IMAGE_PIGEN_SHA="${pigen_sha}"
+          export IMAGE_BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          EOF
+
+      - name: Build image with pi-gen
+        working-directory: pi-gen
+        run: sudo ./build-docker.sh
+
+      - name: Prepare release assets
+        shell: bash
+        env:
+          ASSET_NAME: ${{ steps.meta.outputs.asset_name }}
+        run: |
+          set -euo pipefail
+          deploy_dir="pi-gen/deploy"
+          find "$deploy_dir" -maxdepth 1 -type f | sort
+
+          compressed_img="$(find "$deploy_dir" -maxdepth 1 -type f -name '*.img.xz' -printf '%T@ %p\n' | sort -nr | head -n 1 | cut -d' ' -f2- || true)"
+          if [ -z "$compressed_img" ]; then
+            echo "No compressed image found in $deploy_dir" >&2
+            exit 1
+          fi
+
+          mkdir -p release-assets
+          cp "$compressed_img" "release-assets/${ASSET_NAME}"
+          (cd release-assets && sha256sum "${ASSET_NAME}" > "${ASSET_NAME}.sha256")
+
+          # Free the pi-gen workdir before unpacking the image for verification
+          sudo rm -rf pi-gen/work
+          sudo docker system prune -af --volumes || true
+          df -h
+
+      - name: Inspect image contents
+        shell: bash
+        env:
+          ASSET_NAME: ${{ steps.meta.outputs.asset_name }}
+        run: |
+          sudo ROBOT_DIR="${ROBOT_DIR}" FIRST_USER_NAME="${FIRST_USER_NAME}" bash builder/files/verify-image.sh "release-assets/${ASSET_NAME}"
+
+      - name: Upload release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-release-assets
+          path: release-assets/*
+          retention-days: 7
+
+  publish-release:
+    needs: build-image
+    if: ${{ inputs.publish }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: image-release-assets
+          path: release-assets
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.build-image.outputs.release_tag }}
+          RELEASE_NAME: ${{ needs.build-image.outputs.release_name }}
+          PRERELEASE: ${{ needs.build-image.outputs.prerelease }}
+          ASSET_NAME: ${{ needs.build-image.outputs.asset_name }}
+        run: |
+          set -euo pipefail
+          ls -lh release-assets
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" release-assets/* --clobber
+            gh release edit "$RELEASE_TAG" --title "$RELEASE_NAME"
+            if [ "$PRERELEASE" = "true" ]; then
+              gh release edit "$RELEASE_TAG" --prerelease
+            fi
+          else
+            flags=(--title "$RELEASE_NAME" --notes "Image: ${ASSET_NAME}
+          Built from ${GITHUB_REPOSITORY}@${GITHUB_SHA} by ${GITHUB_WORKFLOW_REF}")
+            if [ "$PRERELEASE" = "true" ]; then
+              flags+=(--prerelease --target "$GITHUB_SHA")
+            fi
+            gh release create "$RELEASE_TAG" release-assets/* "${flags[@]}"
+          fi
