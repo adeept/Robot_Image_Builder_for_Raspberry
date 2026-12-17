@@ -42,10 +42,12 @@ echo ">>> first user: ${FIRST_USER} (home ${USER_HOME})"
 
 fail=0
 check_root() {
-  if [ -e "${MNT_ROOT}$1" ]; then echo "OK   $1"; else echo "MISS $1" >&2; fail=1; fi
+  # -L too: unit symlinks point at absolute paths inside the image, which do
+  # not resolve on the verification host, so plain -e would report them missing.
+  if [ -e "${MNT_ROOT}$1" ] || [ -L "${MNT_ROOT}$1" ]; then echo "OK   $1"; else echo "MISS $1" >&2; fail=1; fi
 }
 check_root_absent() {
-  if [ -e "${MNT_ROOT}$1" ]; then echo "UNEXPECTED $1" >&2; fail=1; else echo "OK   absent $1"; fi
+  if [ -e "${MNT_ROOT}$1" ] || [ -L "${MNT_ROOT}$1" ]; then echo "UNEXPECTED $1" >&2; fail=1; else echo "OK   absent $1"; fi
 }
 check_boot_absent() {
   if [ -e "${MNT_BOOT}$1" ]; then echo "UNEXPECTED boot:$1" >&2; fail=1; else echo "OK   absent boot:$1"; fi
@@ -95,8 +97,10 @@ if find "${MNT_ROOT}/usr/local/lib" "${MNT_ROOT}/usr/lib/python3" -maxdepth 3 -n
 else
   echo "MISS sherpa_onnx" >&2; fail=1
 fi
-if find "${MNT_ROOT}/usr/lib/python3" -maxdepth 3 -type d -name 'cv2' 2>/dev/null | grep -q .; then
-  echo "OK   cv2 (python3-opencv)"
+# cv2 may come from pip ( /usr/local/lib/python3.X/... ) or apt python3-opencv ( /usr/lib/python3/... )
+if find "${MNT_ROOT}/usr/local/lib" "${MNT_ROOT}/usr/lib/python3" -maxdepth 4 \
+     \( -type d -name 'cv2' -o -type f -name 'cv2*.so' \) 2>/dev/null | grep -q .; then
+  echo "OK   cv2"
 else
   echo "MISS cv2" >&2; fail=1
 fi
