@@ -5,104 +5,355 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Adeept Robot Wi-Fi Setup</title>
 <style>
-  body { font-family: -apple-system, "Segoe UI", Roboto, sans-serif; margin: 0; background: #f4f6f8; color: #222; }
-  .wrap { max-width: 520px; margin: 0 auto; padding: 20px 16px 40px; }
-  h1 { font-size: 20px; margin: 12px 0 4px; }
-  p.sub { color: #666; font-size: 14px; margin: 0 0 16px; }
-  .card { background: #fff; border-radius: 12px; padding: 16px; box-shadow: 0 1px 4px rgba(0,0,0,.08); margin-bottom: 14px; }
-  label { display: block; font-size: 13px; color: #555; margin: 10px 0 4px; }
-  input { width: 100%; box-sizing: border-box; padding: 10px 12px; font-size: 15px; border: 1px solid #ccd3da; border-radius: 8px; }
-  button { width: 100%; padding: 12px; font-size: 16px; border: 0; border-radius: 8px; background: #1a73e8; color: #fff; margin-top: 14px; }
-  button:disabled { background: #9bbcf3; }
-  .net { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; border: 1px solid #e2e7ec; border-radius: 8px; margin-top: 8px; font-size: 15px; cursor: pointer; }
-  .net:hover { background: #f0f6ff; border-color: #9bbcf3; }
-  .net small { color: #888; }
-  #status { font-size: 14px; margin-top: 10px; white-space: pre-wrap; word-break: break-word; }
-  .ok { color: #188038; } .err { color: #c5221f; } .info { color: #1a73e8; }
-  #list:empty::after { content: "Scanning..."; display: block; color: #888; font-size: 14px; padding: 8px 0; }
+  :root { --blue:#1a73e8; --green:#188038; --red:#c5221f; --line:#e2e7ec; }
+  * { -webkit-tap-highlight-color: transparent; }
+  body { font-family: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+         margin:0; background:#f4f6f8; color:#202124; }
+  .wrap { max-width:520px; margin:0 auto; padding:20px 16px 48px; }
+  h1 { font-size:20px; margin:6px 0 4px; }
+  p.sub { color:#5f6368; font-size:14px; margin:0 0 16px; }
+  .card { background:#fff; border-radius:14px; padding:16px; box-shadow:0 1px 3px rgba(60,64,67,.16); margin-bottom:14px; }
+  .card h2 { font-size:15px; margin:0 0 10px; font-weight:600; }
+  label { display:block; font-size:13px; color:#5f6368; margin:12px 0 6px; }
+  .field { position:relative; }
+  input { width:100%; box-sizing:border-box; padding:12px 14px; font-size:16px; color:#202124;
+          border:1px solid #ccd3da; border-radius:10px; background:#fff; }
+  input:focus { outline:2px solid rgba(26,115,232,.35); border-color:var(--blue); }
+  .field .eye { position:absolute; right:8px; top:50%; transform:translateY(-50%);
+                border:0; background:transparent; font-size:14px; color:#5f6368; padding:8px; cursor:pointer; }
+  button { font-family:inherit; }
+  .primary { width:100%; padding:14px; font-size:16px; font-weight:600; border:0; border-radius:10px;
+             background:var(--blue); color:#fff; margin-top:16px; cursor:pointer; }
+  .primary:disabled { background:#9bbcf3; cursor:default; }
+  .ghost { width:100%; padding:12px; font-size:15px; border:0; border-radius:10px;
+           background:#eef2f7; color:var(--blue); margin-top:10px; cursor:pointer; }
+  .net { display:flex; justify-content:space-between; align-items:center; gap:10px;
+         padding:12px; border:1px solid var(--line); border-radius:10px; margin-top:8px;
+         font-size:15px; cursor:pointer; transition:background .15s, border-color .15s; }
+  .net:hover, .net:active { background:#f0f6ff; border-color:#9bbcf3; }
+  .net .meta { color:#5f6368; font-size:13px; white-space:nowrap; }
+  .empty { color:#80868b; font-size:14px; padding:10px 2px; }
+  /* progress view */
+  .center { text-align:center; padding:26px 8px 18px; }
+  .spinner { width:46px; height:46px; margin:0 auto 16px; border-radius:50%;
+             border:4px solid #dbe6f7; border-top-color:var(--blue); animation:spin 1s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .big { font-size:17px; font-weight:600; margin-bottom:6px; }
+  .hint { font-size:14px; color:#5f6368; line-height:1.5; }
+  .steps { margin:18px 0 0; padding:0; list-style:none; text-align:left; font-size:14px; color:#5f6368; }
+  .steps li { padding:8px 0 8px 26px; position:relative; }
+  .steps li::before { content:""; position:absolute; left:4px; top:14px; width:8px; height:8px;
+                      border-radius:50%; background:#c7ced6; }
+  .steps li.done::before { background:var(--green); }
+  .steps li.now::before { background:var(--blue); box-shadow:0 0 0 4px rgba(26,115,232,.16); }
+  .timer { margin-top:14px; font-size:13px; color:#80868b; font-variant-numeric:tabular-nums; }
+  /* done view */
+  .tick { width:62px; height:62px; margin:0 auto 14px; border-radius:50%; background:#e6f4ea;
+          display:flex; align-items:center; justify-content:center; font-size:32px; color:var(--green); }
+  .ok { color:var(--green); } .err { color:var(--red); }
+  .kv { background:#f8fafc; border-radius:10px; padding:12px 14px; margin-top:14px; font-size:14px; }
+  .kv div { display:flex; justify-content:space-between; gap:12px; padding:4px 0; }
+  .kv span:first-child { color:#5f6368; }
+  .kv span:last-child { font-weight:600; word-break:break-all; text-align:right; }
+  .note { font-size:13px; color:#5f6368; line-height:1.55; margin-top:14px; }
+  .pill { display:inline-block; font-size:12px; color:#5f6368; background:#eceff3;
+          border-radius:999px; padding:3px 10px; margin-bottom:10px; }
+  [hidden] { display:none !important; }
 </style>
 </head>
 <body>
 <div class="wrap">
+  <span class="pill" id="pill">Connecting to the robot…</span>
   <h1>Adeept Robot Wi-Fi Setup</h1>
-  <p class="sub">Connect the robot to your 2.4 GHz / 5 GHz home Wi-Fi network.</p>
+  <p class="sub">Choose the Wi-Fi network the robot should join. Your phone stays on the robot's hotspot until the robot connects.</p>
 
-  <div class="card">
-    <div style="font-weight:600;font-size:15px;">Nearby networks</div>
-    <div id="list"></div>
-    <button id="rescan" type="button" style="background:#eef2f7;color:#1a73e8;">Scan again</button>
-  </div>
+  <!-- 1. form -->
+  <section id="view-setup">
+    <div class="card">
+      <h2>Nearby networks</h2>
+      <div id="list"></div>
+      <button class="ghost" id="rescan" type="button">Scan again</button>
+    </div>
 
-  <div class="card">
-    <label for="ssid">Wi-Fi name (SSID)</label>
-    <input id="ssid" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Your Wi-Fi name">
-    <label for="password">Password</label>
-    <input id="password" type="password" autocomplete="off" placeholder="Leave empty for open networks">
-    <button id="connect" type="button">Connect</button>
-    <div id="status" class="info"></div>
-  </div>
+    <div class="card">
+      <h2>Wi-Fi details</h2>
+      <label for="ssid">Network name (SSID)</label>
+      <input id="ssid" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Your Wi-Fi name">
+      <label for="password">Password</label>
+      <div class="field">
+        <input id="password" type="password" autocomplete="off" placeholder="Leave empty for open networks">
+        <button class="eye" id="eye" type="button" aria-label="Show password">Show</button>
+      </div>
+      <button class="primary" id="connect" type="button">Connect</button>
+      <div class="note" id="formMsg" hidden></div>
+    </div>
+  </section>
+
+  <!-- 2. progress -->
+  <section id="view-progress" hidden>
+    <div class="card">
+      <div class="center">
+        <div class="spinner"></div>
+        <div class="big" id="progTitle">Joining your Wi-Fi…</div>
+        <div class="hint" id="progHint">Keep this page open. It updates by itself.</div>
+      </div>
+      <ul class="steps" id="steps">
+        <li class="now" data-step="save">Saving the Wi-Fi settings</li>
+        <li data-step="join">Robot joining your network</li>
+        <li data-step="ap">Robot hotspot switches off</li>
+      </ul>
+      <div class="timer" id="timer">0s</div>
+    </div>
+  </section>
+
+  <!-- 3. done -->
+  <section id="view-done" hidden>
+    <div class="card">
+      <div class="center">
+        <div class="tick">✓</div>
+        <div class="big ok">Robot is connected</div>
+        <div class="hint" id="doneHint">The robot joined your Wi-Fi and its setup hotspot is now off.</div>
+      </div>
+      <div class="kv" id="doneKv"></div>
+      <div class="note">
+        Your phone left the robot's hotspot, that is normal. Connect your phone to the same Wi-Fi
+        and open the address above to reach the robot. The robot also starts its own hotspot again
+        automatically if it ever loses this network.
+      </div>
+      <button class="ghost" id="again" type="button">Set up another network</button>
+    </div>
+  </section>
+
+  <!-- 4. error -->
+  <section id="view-error" hidden>
+    <div class="card">
+      <div class="center">
+        <div class="big err">Could not join the network</div>
+        <div class="hint" id="errMsg"></div>
+      </div>
+      <button class="primary" id="retry" type="button">Try again</button>
+    </div>
+  </section>
 </div>
 
 <script>
 const $ = (id) => document.getElementById(id);
-const listEl = $("list"), statusEl = $("status"), connectBtn = $("connect"), ssidEl = $("ssid"), passEl = $("password");
+const listEl = $("list"), ssidEl = $("ssid"), passEl = $("password"), connectBtn = $("connect");
+const formMsg = $("formMsg");
+let attempt = null;   // {ssid, t0, fails}
+let pollTimer = null;
 
-function setStatus(text, cls) { statusEl.textContent = text || ""; statusEl.className = cls || "info"; }
+const show = (id) => {
+  for (const v of ["view-setup", "view-progress", "view-done", "view-error"]) $(v).hidden = (v !== id);
+};
 
-async function loadScan() {
-  listEl.innerHTML = "";
+function formMessage(text, cls) {
+  if (!text) { formMsg.hidden = true; formMsg.textContent = ""; return; }
+  formMsg.hidden = false;
+  formMsg.textContent = text;
+  formMsg.className = "note " + (cls || "");
+}
+
+async function fetchJson(url, opts = {}, timeoutMs = 2500) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), timeoutMs);
   try {
-    const r = await fetch("/api/scan", {cache: "no-store"});
-    const data = await r.json();
+    const r = await fetch(url, Object.assign({cache: "no-store", signal: ctl.signal}, opts));
+    return await r.json();
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+/* ---------- network scan ---------- */
+async function loadScan() {
+  listEl.innerHTML = '<div class="empty">Scanning…</div>';
+  try {
+    const data = await fetchJson("/api/scan", {}, 20000);
+    listEl.innerHTML = "";
+    if (!data.networks.length) {
+      listEl.innerHTML = '<div class="empty">No networks found. Type the name below.</div>';
+      return;
+    }
     for (const n of data.networks) {
       const div = document.createElement("div");
       div.className = "net";
       const name = document.createElement("span");
       name.textContent = n.ssid;
-      const meta = document.createElement("small");
+      const meta = document.createElement("span");
+      meta.className = "meta";
       meta.textContent = (n.security && n.security !== "--" ? "🔒 " : "") + n.signal + "%";
       div.appendChild(name); div.appendChild(meta);
-      div.onclick = () => { ssidEl.value = n.ssid; passEl.focus(); };
+      div.onclick = () => { ssidEl.value = n.ssid; passEl.focus(); formMessage(""); };
       listEl.appendChild(div);
     }
-    if (!data.networks.length) listEl.innerHTML = '<div class="net"><small>No networks found. Type the name below.</small></div>';
   } catch (e) {
-    listEl.innerHTML = '<div class="net"><small>Scan failed. Type the name below.</small></div>';
+    listEl.innerHTML = '<div class="empty">Scan failed. Type the name below.</div>';
   }
 }
 
-async function pollStatus() {
-  try {
-    const r = await fetch("/api/status", {cache: "no-store"});
-    const s = await r.json();
-    if (s.state === "connecting") { setStatus(s.message || "Connecting...", "info"); connectBtn.disabled = true; }
-    else if (s.state === "connected") { setStatus(s.message, "ok"); connectBtn.disabled = false; }
-    else if (s.state === "error") { setStatus("Failed: " + s.message, "err"); connectBtn.disabled = false; }
-  } catch (e) { /* hotspot may be gone while switching networks */ }
+/* ---------- progress helpers ---------- */
+function setStep(active) {
+  const order = ["save", "join", "ap"];
+  const idx = order.indexOf(active);
+  document.querySelectorAll("#steps li").forEach((li) => {
+    const i = order.indexOf(li.dataset.step);
+    li.classList.toggle("done", idx > i);
+    li.classList.toggle("now", idx === i);
+  });
 }
 
+function startProgress(ssid) {
+  $("progTitle").textContent = "Joining “" + ssid + "”…";
+  $("progHint").textContent = "Keep this page open. It updates by itself.";
+  $("timer").textContent = "0s";
+  setStep("save");
+  show("view-progress");
+}
+
+function startPolling() {
+  if (pollTimer) clearInterval(pollTimer);
+  pollTimer = setInterval(tick, 1000);
+  tick();
+}
+
+function stopPolling() {
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+}
+
+/* ---------- done / error ---------- */
+function showDone(info) {
+  stopPolling();
+  attempt = null;
+  const ssid = info.ssid || "";
+  const ip = info.ip || "";
+  const host = info.hostname || "";
+  const kv = $("doneKv");
+  kv.innerHTML = "";
+  const row = (k, v) => {
+    if (!v) return;
+    const d = document.createElement("div");
+    const a = document.createElement("span"); a.textContent = k;
+    const b = document.createElement("span"); b.textContent = v;
+    d.appendChild(a); d.appendChild(b); kv.appendChild(d);
+  };
+  row("Network", ssid);
+  row("Robot address", ip ? "http://" + ip : (host ? "http://" + host + ".local" : ""));
+  row("Host name", host ? host + ".local" : "");
+  $("doneHint").textContent = info.assumed
+    ? "The robot's hotspot just disappeared — that means it joined your Wi-Fi."
+    : "The robot joined your Wi-Fi and its setup hotspot is now off.";
+  show("view-done");
+}
+
+function showError(message) {
+  stopPolling();
+  attempt = null;
+  $("errMsg").textContent = message || "Please check the password and try again.";
+  show("view-error");
+}
+
+/* ---------- poll ---------- */
+async function tick() {
+  if (!attempt) return;
+  const elapsed = Math.floor((Date.now() - attempt.t0) / 1000);
+  $("timer").textContent = elapsed + "s";
+  setStep(elapsed < 3 ? "save" : (elapsed < 8 ? "join" : "ap"));
+
+  let s;
+  try {
+    s = await fetchJson("/api/status", {}, 2500);
+    attempt.fails = 0;
+  } catch (e) {
+    /* The AP is torn down as soon as the robot joins the target network,
+       so a few failed polls are the normal "success" signal. */
+    attempt.fails += 1;
+    if (attempt.fails >= 3) {
+      showDone({ssid: attempt.ssid, assumed: true});
+    }
+    return;
+  }
+
+  if (!s) return;
+  if (s.state === "connected") {
+    showDone({ssid: s.ssid || attempt.ssid, ip: s.ip, hostname: s.hostname});
+  } else if (s.state === "error") {
+    showError(s.message);
+  } else if (s.state === "connecting") {
+    $("progTitle").textContent = "Joining “" + (s.ssid || attempt.ssid) + "”…";
+    if (s.seconds >= 20) {
+      $("progHint").textContent = "Still working — weak signal can take a little longer.";
+    }
+  } else if (elapsed > 120) {
+    /* Idle but nothing happened for two minutes: give up and let them retry. */
+    showError("No response from the robot. Reconnect to the robot's hotspot and try again.");
+  }
+}
+
+/* ---------- actions ---------- */
 connectBtn.onclick = async () => {
   const ssid = ssidEl.value.trim();
-  if (!ssid) { setStatus("Please enter the Wi-Fi name.", "err"); return; }
+  if (!ssid) { formMessage("Please enter the Wi-Fi name.", "err"); return; }
+  if (passEl.value && passEl.value.length < 8) {
+    formMessage("Wi-Fi passwords are at least 8 characters.", "err"); return;
+  }
+  formMessage("");
   connectBtn.disabled = true;
-  setStatus("Connecting to " + ssid + " ...", "info");
+  attempt = {ssid, t0: Date.now(), fails: 0};
+  startProgress(ssid);
   try {
-    const r = await fetch("/api/connect", {
+    const data = await fetchJson("/api/connect", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({ssid: ssid, password: passEl.value})
-    });
-    const data = await r.json();
-    if (!data.ok) { setStatus(data.message || "Failed", "err"); connectBtn.disabled = false; }
+      body: JSON.stringify({ssid, password: passEl.value})
+    }, 6000);
+    if (!data.ok) {
+      connectBtn.disabled = false;
+      showError(data.message || "Could not start the connection.");
+      return;
+    }
   } catch (e) {
-    setStatus("If the hotspot disappears, the robot joined your network. Otherwise reconnect to the hotspot and try again.", "info");
+    /* Request lost while the radio switched over; keep polling. */
   }
+  startPolling();
+};
+
+$("retry").onclick = async () => {
+  try { await fetchJson("/api/reset", {method: "POST"}, 2000); } catch (e) {}
+  connectBtn.disabled = false;
+  show("view-setup");
+};
+
+$("again").onclick = async () => {
+  try { await fetchJson("/api/reset", {method: "POST"}, 2000); } catch (e) {}
+  connectBtn.disabled = false;
+  show("view-setup");
+  loadScan();
 };
 
 $("rescan").onclick = loadScan;
-loadScan();
-pollStatus();
-setInterval(pollStatus, 2000);
+
+$("eye").onclick = () => {
+  const isPwd = passEl.type === "password";
+  passEl.type = isPwd ? "text" : "password";
+  $("eye").textContent = isPwd ? "Hide" : "Show";
+};
+
+/* ---------- boot ---------- */
+(async () => {
+  try {
+    const s = await fetchJson("/api/status", {}, 2500);
+    if (s && s.hostname) $("pill").textContent = "Robot: " + s.hostname + ".local";
+    if (s && s.state === "connecting") {
+      attempt = {ssid: s.ssid || "", t0: Date.now() - (s.seconds || 0) * 1000, fails: 0};
+      startProgress(attempt.ssid);
+      startPolling();
+      return;
+    }
+  } catch (e) { /* ignore */ }
+  show("view-setup");
+  loadScan();
+})();
 </script>
 </body>
 </html>

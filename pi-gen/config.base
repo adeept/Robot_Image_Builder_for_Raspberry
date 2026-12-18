@@ -6,8 +6,11 @@ RELEASE="trixie"
 DEPLOY_COMPRESSION="xz"
 COMPRESSION_LEVEL="6"
 
-# Lite image: stage0 (debootstrap) -> stage1 (bootable base) -> stage2 (Lite) -> product stage
-STAGE_LIST="stage0 stage1 stage2 stage-adeept"
+# Desktop image (Raspberry Pi OS with desktop, 64-bit):
+#   stage0 (debootstrap) -> stage1 (bootable base) -> stage2 (Lite)
+#   -> stage3 (desktop / LXDE + Raspberry Pi Desktop apps) -> stage-adeept
+# Only the product stage exports an image (see SKIP_IMAGES in the workflow).
+STAGE_LIST="stage0 stage1 stage2 stage3 stage-adeept"
 
 ENABLE_SSH=1
 PASSWORDLESS_SUDO=1

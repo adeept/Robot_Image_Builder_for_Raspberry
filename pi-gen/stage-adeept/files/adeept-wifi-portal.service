@@ -1,14 +1,13 @@
 [Unit]
-Description=Adeept Wi-Fi provisioning portal (AP hotspot)
-After=NetworkManager.service wifi-hotspot-manager.service
-Wants=NetworkManager.service
+Description=Adeept Wi-Fi provisioning portal (runs only while the AP is up)
+After=NetworkManager.service
 ConditionPathExists=/opt/adeept-provision/portal.py
 
 [Service]
 Type=simple
 EnvironmentFile=/etc/adeept-provision.env
 ExecStart=/usr/bin/python3 /opt/adeept-provision/portal.py
-Restart=always
+Restart=on-failure
 RestartSec=5
 User=root
 

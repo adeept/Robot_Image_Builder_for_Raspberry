@@ -2,7 +2,8 @@
 
 Shared image builder for all Adeept Raspberry Pi robot repositories.
 One reusable GitHub Actions workflow + one pi-gen product stage build a
-Raspberry Pi OS **Trixie (Debian 13), 64-bit, Lite** image that contains the
+Raspberry Pi OS **Trixie (Debian 13), 64-bit** image — `lite` (no desktop) or
+`desktop` (Raspberry Pi OS with desktop) — that contains the
 robot code, runs the robot's own `install.py` during the build, adds an
 AP-hotspot Wi-Fi provisioning portal and publishes the compressed image as a
 GitHub Release in the robot repository.
@@ -24,9 +25,10 @@ pi-gen/
     00-base/00-run-chroot.sh              base packages, Wi-Fi country, NM polkit rule, SPI/I2C
     01-robot/00-run.sh                    copy robot repo into <user home>/<ROBOT_DIR>, write release metadata
     01-robot/00-run-chroot.sh             run <ROBOT_DIR>/install.py with chroot shims, enable services
-    02-provision/00-run.sh                install the Wi-Fi portal + systemd unit
+    02-provision/00-run.sh                install the Wi-Fi portal, unit + NM dispatcher hook
     files/portal.py, portal.html          AP-hotspot provisioning portal (stdlib only)
     files/adeept-wifi-portal.service
+    files/50-adeept-portal                NetworkManager hook: start/stop the portal with the AP
 files/verify-image.sh                     loop-mount the built image and assert its contents
 examples/robot-repo/                      templates to copy into a robot repository
 ```
@@ -59,11 +61,21 @@ jobs:
 | Input | Default | Meaning |
 |---|---|---|
 | `image_name` | (required) | image / asset prefix |
+| `image_variant` | `lite` | `lite` (stage0-2) or `desktop` (stage0-3, Raspberry Pi OS with desktop) |
+| `runner` | `ubuntu-24.04-arm` | runner label; the desktop build needs more than its 14 GB disk |
 | `robot_ref` | triggering ref | ref of the calling repo to build |
 | `install_script` | `install.py` | installer inside the robot repo |
 | `pi_gen_ref` | `arm64` | pi-gen ref; pin a commit SHA for reproducible builds |
 | `builder_ref` | `main` | ref of this builder repo |
 | `publish` | `true` | create/update the GitHub Release |
+
+`image_variant: desktop` adds pi-gen `stage3` (the standard Raspberry Pi OS
+with desktop: ~5.5 GB image, ~1.1 GB as `.img.xz`). Because pi-gen keeps one
+rootfs copy per stage, the build peaks around **24 GB** on disk, so the
+workflow requires **30 GB** free and fails fast otherwise. The free
+`ubuntu-24.04-arm` hosted runner only has 14 GB, so point `runner` at a larger
+or self-hosted arm64 runner for the desktop variant. Desktop builds also take
+2–4 hours.
 
 ### `packaging/image.env` keys (all optional)
 
@@ -79,10 +91,12 @@ Restrictions enforced by the workflow: `FIRST_USER_PASS` 6–32 chars of
 
 1. Checks out the calling robot repo, this builder repo and `RPi-Distro/pi-gen@arm64`.
 2. Copies `stage-adeept` into pi-gen, drops the robot source (without `.git`) into
-   `01-robot/files/robot`, marks `stage2/SKIP_IMAGES` so only the product stage exports.
-3. Writes `pi-gen/config` from `config.base` + injected product values and build metadata
+   `01-robot/files/robot`, marks `SKIP_IMAGES` on every stage before the product stage
+   so only `stage-adeept` exports an image.
+3. Writes `pi-gen/config` from `config.base` + injected product values, the `STAGE_LIST`
+   for the chosen `image_variant`, and build metadata
    (robot / setup / vision / pi-gen commit SHAs, build date).
-4. Runs `sudo ./build-docker.sh` on the `ubuntu-24.04-arm` runner (native arm64 build).
+4. Runs `sudo ./build-docker.sh` on the runner (native arm64 build).
 5. Unpacks and loop-mounts the image with `files/verify-image.sh`, which checks the robot
    code, services, portal, Python packages, SPI/I2C in `config.txt`, release metadata and
    that no Wi-Fi profiles / provisioning files are baked in.
@@ -106,9 +120,12 @@ The shims are removed again before the image is exported.
 ## Wi-Fi provisioning portal (AP hotspot)
 
 The robot already falls back to the `Adeept_Robot` hotspot (gateway `192.168.4.1`,
-password from `wifi_hotspot_manager.sh`) when no saved Wi-Fi connects.
-`adeept-wifi-portal.service` waits for that hotspot; while it is active it serves
-a small page on `http://192.168.4.1/`:
+password from `wifi_hotspot_manager.sh`) when no saved Wi-Fi connects. The portal
+process only lives while that hotspot is up: `/etc/NetworkManager/dispatcher.d/50-adeept-portal`
+starts `adeept-wifi-portal.service` on the hotspot `up` event and stops it on `down`,
+so nothing keeps polling once the robot is on the customer's network (binding
+`192.168.4.1:80` also fails on any other network). While running it serves a page on
+`http://192.168.4.1/`:
 
 - lists nearby SSIDs (nmcli scan) with a manual SSID field as fallback
 - on submit: `nmcli connection add/modify/up` with the password, saves it with

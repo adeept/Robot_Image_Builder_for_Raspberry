@@ -1,0 +1,14 @@
+#!/bin/sh
+# NetworkManager dispatcher: run the provisioning portal only while the robot's
+# own AP is up. Installed to /etc/NetworkManager/dispatcher.d/50-adeept-portal.
+# NM passes: $1 = interface, $2 = action, $CONNECTION_ID = connection name.
+[ -r /etc/adeept-provision.env ] && . /etc/adeept-provision.env
+
+[ "$1" = "${ADEEPT_WIFI_IFACE:-wlan0}" ] || exit 0
+[ "${CONNECTION_ID:-}" = "${ADEEPT_HOTSPOT_SSID:-Adeept_Robot}" ] || exit 0
+
+case "$2" in
+  up)   exec /usr/bin/systemctl start --no-block adeept-wifi-portal.service ;;
+  down) exec /usr/bin/systemctl stop --no-block adeept-wifi-portal.service ;;
+esac
+exit 0

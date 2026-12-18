@@ -1,134 +1,109 @@
 #!/bin/bash
-# Verify a built image by mounting its boot and root partitions (loop, read-only)
-# and asserting that the robot installer really produced what we expect.
+# Mount a built .img.xz read-only (loop) and assert the robot installer really
+# produced what we expect. Prints one line per check and a summary.
 #
-# Usage (as root):
-#   ROBOT_DIR=Adeept_RaspClaws-Metal verify-image.sh <path/to/image.img.xz>
-set -euo pipefail
+#   ROBOT_DIR=Adeept_RaspClaws-Metal FIRST_USER_NAME=adeept verify-image.sh x.img.xz
+set -uo pipefail
 
+[ $# -ge 1 ] || { echo "usage: verify-image.sh <image.img.xz>" >&2; exit 2; }
 IMG="$1"
-ROBOT_DIR_NAME="${ROBOT_DIR:-Adeept_RaspClaws-Metal}"
+ROBOT="${ROBOT_DIR:-robot}"
 WORK="$(mktemp -d)"
-LOOPDEV=""
-MNT_BOOT="${WORK}/boot"
-MNT_ROOT="${WORK}/root"
+LOOP=""
+BOOTFS="${WORK}/boot"
+ROOTFS="${WORK}/root"
+PASS=0
+FAIL=0
 
 cleanup() {
-  set +e
-  mountpoint -q "${MNT_ROOT}" && umount "${MNT_ROOT}"
-  mountpoint -q "${MNT_BOOT}" && umount "${MNT_BOOT}"
-  [ -n "${LOOPDEV}" ] && losetup -d "${LOOPDEV}"
+  mountpoint -q "${ROOTFS}" && umount "${ROOTFS}"
+  mountpoint -q "${BOOTFS}" && umount "${BOOTFS}"
+  [ -n "${LOOP}" ] && losetup -d "${LOOP}"
   rm -rf "${WORK}"
 }
 trap cleanup EXIT
 
+ok()   { PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"; }
+bad()  { FAIL=$((FAIL + 1)); printf '  FAIL  %s\n' "$1" >&2; }
+
+# need <path in image> — -L as well: unit symlinks point at absolute paths that
+# do not resolve on the verification host.
+need() {
+  if [ -e "${ROOTFS}$1" ] || [ -L "${ROOTFS}$1" ]; then ok "$1"; else bad "missing $1"; fi
+}
+absent() {
+  if [ -e "${ROOTFS}$1" ] || [ -L "${ROOTFS}$1" ]; then bad "unexpected $1"; else ok "absent $1"; fi
+}
+grep_file() {  # grep_file <pattern> <file>
+  if [ -f "$2" ] && grep -q -- "$1" "$2"; then ok "$2 ~ $1"; else bad "$2 !~ $1"; fi
+}
+has_py() {     # has_py <name>
+  if find -maxdepth 4 "${ROOTFS}/usr/local/lib" "${ROOTFS}/usr/lib/python3" \
+       \( -name "$1" -o -name "$1.*" \) 2>/dev/null | grep -q .; then
+    ok "python: $1"
+  else
+    bad "python: $1"
+  fi
+}
+
 echo ">>> unpacking ${IMG}"
 xz -dc "${IMG}" > "${WORK}/verify.img"
-
-LOOPDEV="$(losetup --find --show --partscan "${WORK}/verify.img")"
-BOOT_PART="$(lsblk -lnpo NAME,TYPE "${LOOPDEV}" | awk '$2 == "part" { print $1 }' | sed -n '1p')"
-ROOT_PART="$(lsblk -lnpo NAME,TYPE "${LOOPDEV}" | awk '$2 == "part" { print $1 }' | sed -n '2p')"
-test -n "${BOOT_PART}" && test -n "${ROOT_PART}"
-
-mkdir -p "${MNT_BOOT}" "${MNT_ROOT}"
-mount -o ro "${BOOT_PART}" "${MNT_BOOT}"
-mount -o ro "${ROOT_PART}" "${MNT_ROOT}"
-
-# First user comes from FIRST_USER_NAME; resolve its home from the image's /etc/passwd
-FIRST_USER="${FIRST_USER_NAME:-pi}"
-USER_HOME="$(awk -F: -v u="${FIRST_USER}" '$1 == u { print $6 }' "${MNT_ROOT}/etc/passwd")"
-[ -n "${USER_HOME}" ] || USER_HOME="/home/${FIRST_USER}"
-echo ">>> first user: ${FIRST_USER} (home ${USER_HOME})"
-
-fail=0
-check_root() {
-  # -L too: unit symlinks point at absolute paths inside the image, which do
-  # not resolve on the verification host, so plain -e would report them missing.
-  if [ -e "${MNT_ROOT}$1" ] || [ -L "${MNT_ROOT}$1" ]; then echo "OK   $1"; else echo "MISS $1" >&2; fail=1; fi
-}
-check_root_absent() {
-  if [ -e "${MNT_ROOT}$1" ] || [ -L "${MNT_ROOT}$1" ]; then echo "UNEXPECTED $1" >&2; fail=1; else echo "OK   absent $1"; fi
-}
-check_boot_absent() {
-  if [ -e "${MNT_BOOT}$1" ]; then echo "UNEXPECTED boot:$1" >&2; fail=1; else echo "OK   absent boot:$1"; fi
-}
-check_boot_grep() {
-  if grep -Eq "$1" "${MNT_BOOT}/config.txt"; then echo "OK   config.txt: $1"; else echo "MISS config.txt: $1" >&2; fail=1; fi
-}
-
-echo ">>> robot repository"
-check_root "${USER_HOME}/${ROBOT_DIR_NAME}/install.py"
-check_root "${USER_HOME}/${ROBOT_DIR_NAME}/product.yml"
-check_root "${USER_HOME}/${ROBOT_DIR_NAME}/Server/Server.py"
-check_root "${USER_HOME}/${ROBOT_DIR_NAME}/Server/runtime.yml"
-check_root "${USER_HOME}/${ROBOT_DIR_NAME}/requirements.yml"
-check_root "${USER_HOME}/${ROBOT_DIR_NAME}/wifi_hotspot_manager.sh"
-check_root_absent "${USER_HOME}/${ROBOT_DIR_NAME}/.git"
-
-echo ">>> services (created by the robot install.py)"
-check_root "${USER_HOME}/startup.sh"
-check_root "${USER_HOME}/wifi_hotspot_manager.sh"
-# The unit files must point into the real user home, not a hard-coded /home/pi
-if grep -q "ExecStart=${USER_HOME}/wifi_hotspot_manager.sh" "${MNT_ROOT}/etc/systemd/system/wifi-hotspot-manager.service" 2>/dev/null; then
-  echo "OK   wifi-hotspot-manager.service ExecStart -> ${USER_HOME}"
-else
-  echo "MISS wifi-hotspot-manager.service ExecStart -> ${USER_HOME}" >&2; fail=1
-fi
-if grep -q "ExecStart=${USER_HOME}/startup.sh" "${MNT_ROOT}/etc/systemd/system/Adeept_Robot.service" 2>/dev/null; then
-  echo "OK   Adeept_Robot.service ExecStart -> ${USER_HOME}/startup.sh"
-else
-  echo "MISS Adeept_Robot.service ExecStart -> ${USER_HOME}/startup.sh" >&2; fail=1
-fi
-check_root "/etc/systemd/system/wifi-hotspot-manager.service"
-check_root "/etc/systemd/system/Adeept_Robot.service"
-check_root "/etc/systemd/system/multi-user.target.wants/wifi-hotspot-manager.service"
-check_root "/etc/systemd/system/multi-user.target.wants/Adeept_Robot.service"
-
-echo ">>> provisioning portal"
-check_root "/opt/adeept-provision/portal.py"
-check_root "/opt/adeept-provision/portal.html"
-check_root "/etc/adeept-provision.env"
-check_root "/etc/systemd/system/adeept-wifi-portal.service"
-check_root "/etc/systemd/system/multi-user.target.wants/adeept-wifi-portal.service"
-
-echo ">>> python packages (installed by install.py)"
-if find "${MNT_ROOT}/usr/local/lib" "${MNT_ROOT}/usr/lib/python3" -maxdepth 3 -name 'sherpa_onnx*' 2>/dev/null | grep -q .; then
-  echo "OK   sherpa_onnx"
-else
-  echo "MISS sherpa_onnx" >&2; fail=1
-fi
-# cv2 may come from pip ( /usr/local/lib/python3.X/... ) or apt python3-opencv ( /usr/lib/python3/... )
-if find "${MNT_ROOT}/usr/local/lib" "${MNT_ROOT}/usr/lib/python3" -maxdepth 4 \
-     \( -type d -name 'cv2' -o -type f -name 'cv2*.so' \) 2>/dev/null | grep -q .; then
-  echo "OK   cv2"
-else
-  echo "MISS cv2" >&2; fail=1
-fi
-
-echo ">>> release metadata"
-check_root "/etc/adeept-image/release"
-
-echo ">>> boot config"
-check_boot_grep '^[[:space:]]*dtparam=i2c_arm=on'
-check_boot_grep '^[[:space:]]*dtparam=spi=on'
-# No baked credentials: the boot partition must not carry a provisioning file
-check_boot_absent "/custom.toml"
-check_boot_absent "/firstrun.sh"
-
-# No saved Wi-Fi profiles baked into the image
-if ls "${MNT_ROOT}"/etc/NetworkManager/system-connections/*.nmconnection >/dev/null 2>&1; then
-  echo "UNEXPECTED baked NetworkManager profiles:" >&2
-  ls -la "${MNT_ROOT}"/etc/NetworkManager/system-connections/ >&2
-  fail=1
-else
-  echo "OK   no baked Wi-Fi profiles"
-fi
-
-echo ">>> release file"
-cat "${MNT_ROOT}/etc/adeept-image/release"
-
-if [ "${fail}" -ne 0 ]; then
-  echo "IMAGE VERIFICATION FAILED" >&2
+LOOP="$(losetup --find --show --partscan "${WORK}/verify.img")"
+readarray -t PARTS < <(lsblk -lnpo NAME,TYPE "${LOOP}" | awk '$2 == "part" { print $1 }')
+if [ "${#PARTS[@]}" -lt 2 ]; then
+  echo "expected 2 partitions, found ${#PARTS[@]}" >&2
   exit 1
 fi
+mkdir -p "${BOOTFS}" "${ROOTFS}"
+mount -o ro "${PARTS[0]}" "${BOOTFS}" && mount -o ro "${PARTS[1]}" "${ROOTFS}"
+
+USER_NAME="${FIRST_USER_NAME:-pi}"
+USER_HOME="$(awk -F: -v u="${USER_NAME}" '$1 == u { print $6 }' "${ROOTFS}/etc/passwd")"
+[ -n "${USER_HOME}" ] || USER_HOME="/home/${USER_NAME}"
+echo ">>> user ${USER_NAME} (home ${USER_HOME}), robot dir ${ROBOT}"
+
+echo ">>> robot repository"
+for f in install.py product.yml requirements.yml Server/Server.py Server/runtime.yml wifi_hotspot_manager.sh; do
+  need "${USER_HOME}/${ROBOT}/${f}"
+done
+absent "${USER_HOME}/${ROBOT}/.git"
+
+echo ">>> services created by install.py"
+need "${USER_HOME}/startup.sh"
+need "${USER_HOME}/wifi_hotspot_manager.sh"
+for unit in wifi-hotspot-manager Adeept_Robot adeept-wifi-portal; do
+  need "/etc/systemd/system/${unit}.service"
+  need "/etc/systemd/system/multi-user.target.wants/${unit}.service"
+done
+grep_file "ExecStart=${USER_HOME}/wifi_hotspot_manager.sh" "${ROOTFS}/etc/systemd/system/wifi-hotspot-manager.service"
+grep_file "ExecStart=${USER_HOME}/startup.sh" "${ROOTFS}/etc/systemd/system/Adeept_Robot.service"
+
+echo ">>> provisioning portal"
+need "/opt/adeept-provision/portal.py"
+need "/opt/adeept-provision/portal.html"
+need "/etc/adeept-provision.env"
+need "/etc/NetworkManager/dispatcher.d/50-adeept-portal"
+[ -x "${ROOTFS}/etc/NetworkManager/dispatcher.d/50-adeept-portal" ] \
+  && ok "dispatcher is executable" || bad "dispatcher is not executable"
+
+echo ">>> python packages"
+has_py sherpa_onnx
+has_py cv2
+
+echo ">>> release metadata and boot config"
+need "/etc/adeept-image/release"
+for p in '^[[:space:]]*dtparam=i2c_arm=on' '^[[:space:]]*dtparam=spi=on'; do
+  grep -Eq "$p" "${BOOTFS}/config.txt" && ok "config.txt ~ $p" || bad "config.txt !~ $p"
+done
+for f in /custom.toml /firstrun.sh; do
+  [ -e "${BOOTFS}${f}" ] && bad "unexpected boot:${f}" || ok "absent boot:${f}"
+done
+if compgen -G "${ROOTFS}/etc/NetworkManager/system-connections/*.nmconnection" >/dev/null; then
+  bad "image contains baked Wi-Fi profiles"
+else
+  ok "no baked Wi-Fi profiles"
+fi
+
+echo ">>> ${PASS} checks passed, ${FAIL} failed"
+[ "${FAIL}" -eq 0 ] || { echo "IMAGE VERIFICATION FAILED" >&2; exit 1; }
 echo "IMAGE VERIFICATION PASSED"
