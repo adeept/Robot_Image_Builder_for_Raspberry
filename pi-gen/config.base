@@ -6,11 +6,12 @@ RELEASE="trixie"
 DEPLOY_COMPRESSION="xz"
 COMPRESSION_LEVEL="6"
 
-# Desktop image (Raspberry Pi OS with desktop, 64-bit):
-#   stage0 (debootstrap) -> stage1 (bootable base) -> stage2 (Lite)
-#   -> stage3 (desktop / LXDE + Raspberry Pi Desktop apps) -> stage-adeept
-# Only the product stage exports an image (see SKIP_IMAGES in the workflow).
-STAGE_LIST="stage0 stage1 stage2 stage3 stage-adeept"
+# Stage chain. stage0 (debootstrap) -> stage1 (bootable base) -> stage2 (Lite)
+# are the pi-gen base: each stage overlays a copy of the previous rootfs, so
+# none of them can be dropped. Stage3 (desktop) is only for image_variant
+# desktop; the workflow rewrites STAGE_LIST, this value is for local builds.
+# Only the last stage exports an image (SKIP_IMAGES, set by the workflow).
+STAGE_LIST="stage0 stage1 stage2 stage-adeept"
 
 ENABLE_SSH=1
 PASSWORDLESS_SUDO=1
