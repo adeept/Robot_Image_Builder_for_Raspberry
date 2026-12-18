@@ -24,7 +24,7 @@ cleanup() {
 trap cleanup EXIT
 
 ok()   { PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"; }
-bad()  { FAIL=$((FAIL + 1)); printf '  FAIL  %s\n' "$1" >&2; }
+bad()  { FAIL=$((FAIL + 1)); printf '  FAIL  %s\n' "$1"; }   # stdout: keeps log order
 
 # need <path in image> — -L as well: unit symlinks point at absolute paths that
 # do not resolve on the verification host.
@@ -35,11 +35,17 @@ absent() {
   if [ -e "${ROOTFS}$1" ] || [ -L "${ROOTFS}$1" ]; then bad "unexpected $1"; else ok "absent $1"; fi
 }
 grep_file() {  # grep_file <pattern> <file>
-  if [ -f "$2" ] && grep -q -- "$1" "$2"; then ok "$2 ~ $1"; else bad "$2 !~ $1"; fi
+  if [ -f "$2" ] && grep -q -- "$1" "$2"; then
+    ok "${2#"${ROOTFS}"} ~ $1"
+  else
+    bad "${2#"${ROOTFS}"} !~ $1"
+  fi
 }
-has_py() {     # has_py <name>
-  if find -maxdepth 4 "${ROOTFS}/usr/local/lib" "${ROOTFS}/usr/lib/python3" \
-       \( -name "$1" -o -name "$1.*" \) 2>/dev/null | grep -q .; then
+has_py() {     # has_py <name>: module dir (cv2/) or extension (sherpa_onnx*.so)
+  # -print -quit instead of `| grep -q`: with pipefail, grep -q exits early,
+  # find dies on SIGPIPE and the pipeline reports failure even on a match.
+  if [ -n "$(find "${ROOTFS}/usr/local/lib" "${ROOTFS}/usr/lib/python3" -maxdepth 4 \
+              \( -name "$1" -o -name "$1.*" \) -print -quit 2>/dev/null)" ]; then
     ok "python: $1"
   else
     bad "python: $1"

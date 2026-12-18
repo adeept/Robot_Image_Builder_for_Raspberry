@@ -230,7 +230,8 @@ jobs:
         working-directory: pi-gen
         run: |
           set -euo pipefail
-          img="$(find deploy -maxdepth 1 -name '*.img.xz' -printf '%T@ %p\n' | sort -nr | head -1 | cut -d' ' -f2-)"
+          # -print -quit, not `| head -1`: pipefail + SIGPIPE would report failure
+          img="$(find deploy -maxdepth 1 -name '*.img.xz' -print -quit)"
           [ -n "$img" ] || { echo "no .img.xz in pi-gen/deploy" >&2; exit 1; }
           mkdir -p ../release-assets
           cp "$img" "../release-assets/$ASSET_NAME"
