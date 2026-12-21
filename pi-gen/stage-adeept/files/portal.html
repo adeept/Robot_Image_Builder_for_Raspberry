@@ -50,8 +50,8 @@
   /* done view */
   .tick { width:62px; height:62px; margin:0 auto 14px; border-radius:50%; background:#e6f4ea;
           display:flex; align-items:center; justify-content:center; font-size:32px; color:var(--green); }
-  .ok { color:var(--green); } .err { color:var(--red); }
-  .kv { background:#f8fafc; border-radius:10px; padding:12px 14px; margin-top:14px; font-size:14px; }
+  .tick.swap { background:#e8f0fe; color:var(--blue); }
+  .err { color:var(--red); }  .kv { background:#f8fafc; border-radius:10px; padding:12px 14px; margin-top:14px; font-size:14px; }
   .kv div { display:flex; justify-content:space-between; gap:12px; padding:4px 0; }
   .kv span:first-child { color:#5f6368; }
   .kv span:last-child { font-weight:600; word-break:break-all; text-align:right; }
@@ -84,6 +84,11 @@
         <input id="password" type="password" autocomplete="off" placeholder="Leave empty for open networks">
         <button class="eye" id="eye" type="button" aria-label="Show password">Show</button>
       </div>
+      <label for="password2">Password again</label>
+      <div class="field">
+        <input id="password2" type="password" autocomplete="off" placeholder="Type the same password again">
+      </div>
+      <div class="note err" id="matchMsg" hidden>Passwords do not match.</div>
       <button class="primary" id="connect" type="button">Connect</button>
       <div class="note" id="formMsg" hidden></div>
     </div>
@@ -95,40 +100,42 @@
       <div class="center">
         <div class="spinner"></div>
         <div class="big" id="progTitle">Joining your Wi-Fi…</div>
-        <div class="hint" id="progHint">Keep this page open. It updates by itself.</div>
+        <div class="hint" id="progHint">The robot's hotspot switches off while it joins your network.</div>
       </div>
       <ul class="steps" id="steps">
         <li class="now" data-step="save">Saving the Wi-Fi settings</li>
-        <li data-step="join">Robot joining your network</li>
-        <li data-step="ap">Robot hotspot switches off</li>
+        <li data-step="join">Robot leaving its hotspot</li>
+        <li data-step="ap">Robot joining your network</li>
       </ul>
       <div class="timer" id="timer">0s</div>
     </div>
   </section>
 
-  <!-- 3. done -->
+  <!-- 3. done: the outcome cannot be read from the robot, so this only explains
+       what to check next -->
   <section id="view-done" hidden>
     <div class="card">
       <div class="center">
-        <div class="tick">✓</div>
-        <div class="big ok">Robot is connected</div>
-        <div class="hint" id="doneHint">The robot joined your Wi-Fi and its setup hotspot is now off.</div>
+        <div class="tick swap">⇄</div>
+        <div class="big">Robot is switching networks</div>
+        <div class="hint" id="doneHint"></div>
       </div>
       <div class="kv" id="doneKv"></div>
       <div class="note">
-        Your phone left the robot's hotspot, that is normal. Connect your phone to the same Wi-Fi
-        and open the address above to reach the robot. The robot also starts its own hotspot again
-        automatically if it ever loses this network.
+        Give it about 30 seconds, then open the address above from the same Wi-Fi.
+        If the robot's hotspot comes back instead, the password was wrong — reconnect
+        to it and set the network up again.
       </div>
-      <button class="ghost" id="again" type="button">Set up another network</button>
+      <button class="ghost" id="again" type="button">Try another network</button>
     </div>
   </section>
 
-  <!-- 4. error -->
+  <!-- 4. error: only reachable before the radio switches, i.e. the settings
+       could not be saved -->
   <section id="view-error" hidden>
     <div class="card">
       <div class="center">
-        <div class="big err">Could not join the network</div>
+        <div class="big err">Could not save the Wi-Fi settings</div>
         <div class="hint" id="errMsg"></div>
       </div>
       <button class="primary" id="retry" type="button">Try again</button>
@@ -138,10 +145,11 @@
 
 <script>
 const $ = (id) => document.getElementById(id);
-const listEl = $("list"), ssidEl = $("ssid"), passEl = $("password"), connectBtn = $("connect");
-const formMsg = $("formMsg");
-let attempt = null;   // {ssid, t0, fails}
-let pollTimer = null;
+const listEl = $("list"), ssidEl = $("ssid"), passEl = $("password");
+const passEl2 = $("password2"), connectBtn = $("connect");
+const formMsg = $("formMsg"), matchMsg = $("matchMsg");
+let info = {hostname: "", hotspot: ""};  // filled once from /api/info
+let ticker = null;                       // the progress view runs on a timer
 
 const show = (id) => {
   for (const v of ["view-setup", "view-progress", "view-done", "view-error"]) $(v).hidden = (v !== id);
@@ -203,155 +211,116 @@ function setStep(active) {
   });
 }
 
+/* The hotspot dies about a second after the submit and this page is served from
+   it, so there is nothing left to ask the robot: the steps below are a timed
+   script, not a progress report. */
 function startProgress(ssid) {
   $("progTitle").textContent = "Joining “" + ssid + "”…";
-  $("progHint").textContent = "Keep this page open. It updates by itself.";
   $("timer").textContent = "0s";
   setStep("save");
   show("view-progress");
-}
-
-function startPolling() {
-  if (pollTimer) clearInterval(pollTimer);
-  pollTimer = setInterval(tick, 1000);
-  tick();
-}
-
-function stopPolling() {
-  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  clearInterval(ticker);
+  let sec = 0;
+  ticker = setInterval(() => {
+    sec += 1;
+    $("timer").textContent = sec + "s";
+    setStep(sec < 3 ? "save" : sec < 8 ? "join" : "ap");
+    if (sec >= 8) showDone(ssid);
+  }, 1000);
 }
 
 /* ---------- done / error ---------- */
-function showDone(info) {
-  stopPolling();
-  attempt = null;
-  const ssid = info.ssid || "";
-  const ip = info.ip || "";
-  const host = info.hostname || "";
+function showDone(ssid) {
+  clearInterval(ticker);
   const kv = $("doneKv");
   kv.innerHTML = "";
   const row = (k, v) => {
-    if (!v) return;
     const d = document.createElement("div");
     const a = document.createElement("span"); a.textContent = k;
     const b = document.createElement("span"); b.textContent = v;
     d.appendChild(a); d.appendChild(b); kv.appendChild(d);
   };
   row("Network", ssid);
-  row("Robot address", ip ? "http://" + ip : (host ? "http://" + host + ".local" : ""));
-  row("Host name", host ? host + ".local" : "");
-  $("doneHint").textContent = info.assumed
-    ? "The robot's hotspot just disappeared — that means it joined your Wi-Fi."
-    : "The robot joined your Wi-Fi and its setup hotspot is now off.";
+  if (info.hostname) row("Address", "http://" + info.hostname + ".local:5000");
+  $("doneHint").textContent = "The robot's hotspot is off while it joins “" + ssid + "”.";
   show("view-done");
 }
 
 function showError(message) {
-  stopPolling();
-  attempt = null;
+  clearInterval(ticker);
+  connectBtn.disabled = false;
   $("errMsg").textContent = message || "Please check the password and try again.";
   show("view-error");
-}
-
-/* ---------- poll ---------- */
-async function tick() {
-  if (!attempt) return;
-  const elapsed = Math.floor((Date.now() - attempt.t0) / 1000);
-  $("timer").textContent = elapsed + "s";
-  setStep(elapsed < 3 ? "save" : (elapsed < 8 ? "join" : "ap"));
-
-  let s;
-  try {
-    s = await fetchJson("/api/status", {}, 2500);
-    attempt.fails = 0;
-  } catch (e) {
-    /* The AP is torn down as soon as the robot joins the target network,
-       so a few failed polls are the normal "success" signal. */
-    attempt.fails += 1;
-    if (attempt.fails >= 3) {
-      showDone({ssid: attempt.ssid, assumed: true});
-    }
-    return;
-  }
-
-  if (!s) return;
-  if (s.state === "connected") {
-    showDone({ssid: s.ssid || attempt.ssid, ip: s.ip, hostname: s.hostname});
-  } else if (s.state === "error") {
-    showError(s.message);
-  } else if (s.state === "connecting") {
-    $("progTitle").textContent = "Joining “" + (s.ssid || attempt.ssid) + "”…";
-    if (s.seconds >= 20) {
-      $("progHint").textContent = "Still working — weak signal can take a little longer.";
-    }
-  } else if (elapsed > 120) {
-    /* Idle but nothing happened for two minutes: give up and let them retry. */
-    showError("No response from the robot. Reconnect to the robot's hotspot and try again.");
-  }
 }
 
 /* ---------- actions ---------- */
 connectBtn.onclick = async () => {
   const ssid = ssidEl.value.trim();
   if (!ssid) { formMessage("Please enter the Wi-Fi name.", "err"); return; }
+  if (passEl.value !== passEl2.value) {
+    /* A typo here costs a whole attempt and cannot be reported back (the hotspot
+       is gone while the robot tries), so it is caught before anything happens. */
+    matchMsg.hidden = false;
+    formMessage("The two passwords are different — please type the password twice.", "err");
+    (passEl.value ? passEl2 : passEl).focus();
+    return;
+  }
   if (passEl.value && passEl.value.length < 8) {
     formMessage("Wi-Fi passwords are at least 8 characters.", "err"); return;
   }
+  matchMsg.hidden = true;
   formMessage("");
   connectBtn.disabled = true;
-  attempt = {ssid, t0: Date.now(), fails: 0};
   startProgress(ssid);
   try {
     const data = await fetchJson("/api/connect", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({ssid, password: passEl.value})
-    }, 6000);
-    if (!data.ok) {
-      connectBtn.disabled = false;
-      showError(data.message || "Could not start the connection.");
-      return;
-    }
+    }, 8000);
+    if (!data.ok) showError(data.message);
   } catch (e) {
-    /* Request lost while the radio switched over; keep polling. */
+    /* The reply can be lost while the radio switches; the progress view already
+       says what is happening, so there is nothing to report. */
   }
-  startPolling();
 };
 
-$("retry").onclick = async () => {
-  try { await fetchJson("/api/reset", {method: "POST"}, 2000); } catch (e) {}
+$("retry").onclick = () => {
   connectBtn.disabled = false;
   show("view-setup");
 };
 
-$("again").onclick = async () => {
-  try { await fetchJson("/api/reset", {method: "POST"}, 2000); } catch (e) {}
+$("again").onclick = () => {
   connectBtn.disabled = false;
+  passEl.value = passEl2.value = "";
+  matchMsg.hidden = true;
   show("view-setup");
   loadScan();
 };
 
 $("rescan").onclick = loadScan;
 
+/* Both fields are shown or hidden together: that is what makes the double entry
+   a real check instead of typing the same typo twice into a masked box. */
 $("eye").onclick = () => {
-  const isPwd = passEl.type === "password";
-  passEl.type = isPwd ? "text" : "password";
-  $("eye").textContent = isPwd ? "Hide" : "Show";
+  const reveal = passEl.type === "password";
+  passEl.type = passEl2.type = reveal ? "text" : "password";
+  $("eye").textContent = reveal ? "Hide" : "Show";
 };
+
+const checkMatch = () => {
+  matchMsg.hidden = !(passEl2.value && passEl.value !== passEl2.value);
+};
+passEl.oninput = checkMatch;
+passEl2.oninput = checkMatch;
 
 /* ---------- boot ---------- */
 (async () => {
-  try {
-    const s = await fetchJson("/api/status", {}, 2500);
-    if (s && s.hostname) $("pill").textContent = "Robot: " + s.hostname + ".local";
-    if (s && s.state === "connecting") {
-      attempt = {ssid: s.ssid || "", t0: Date.now() - (s.seconds || 0) * 1000, fails: 0};
-      startProgress(attempt.ssid);
-      startPolling();
-      return;
-    }
-  } catch (e) { /* ignore */ }
   show("view-setup");
+  try {
+    info = await fetchJson("/api/info", {}, 2500);
+    if (info.hostname) $("pill").textContent = "Robot: " + info.hostname + ".local";
+  } catch (e) { /* the pill keeps its placeholder */ }
   loadScan();
 })();
 </script>

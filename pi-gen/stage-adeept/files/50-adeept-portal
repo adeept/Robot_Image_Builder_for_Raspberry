@@ -1,14 +1,76 @@
 #!/bin/sh
-# NetworkManager dispatcher: run the provisioning portal only while the robot's
-# own AP is up. Installed to /etc/NetworkManager/dispatcher.d/50-adeept-portal.
-# NM passes: $1 = interface, $2 = action, $CONNECTION_ID = connection name.
+# NetworkManager dispatcher: /etc/NetworkManager/dispatcher.d/50-adeept-portal
+#
+#   up   - start the provisioning portal
+#   down - stop it, then apply what the join did:
+#            joined  -> restart the robot program on the new address
+#            failed  -> bring the hotspot back (provisioning mode again)
+#
+# The decision runs in a detached copy of this script (--finish) for two reasons:
+# NetworkManager must not wait for it, and it has to outlive the portal, which is
+# stopped on "down" together with the "nmcli connection up" in its cgroup.
 [ -r /etc/adeept-provision.env ] && . /etc/adeept-provision.env
 
-[ "$1" = "${ADEEPT_WIFI_IFACE:-wlan0}" ] || exit 0
-[ "${CONNECTION_ID:-}" = "${ADEEPT_HOTSPOT_SSID:-Adeept_Robot}" ] || exit 0
+IF="${ADEEPT_WIFI_IFACE:-wlan0}"
+HOT="${ADEEPT_HOTSPOT_SSID:-Adeept_Robot}"
+ROBOT_UNIT="${ADEEPT_ROBOT_UNIT:-Adeept_Robot.service}"
+JOIN_TIMEOUT="${ADEEPT_JOIN_TIMEOUT:-20}"
+
+log() { /usr/bin/logger -t adeept-portal "$*"; }
+
+# ---------------------------------------------------------------------------
+# --finish: watch the interface until the join settles, then act.
+# ---------------------------------------------------------------------------
+if [ "$1" = "--finish" ]; then
+  [ -n "$2" ] && IF="$2"
+  end=$(( $(/bin/date +%s) + JOIN_TIMEOUT ))
+  seen=0   # the radio has left "disconnected" at least once
+  idle=0   # consecutive "disconnected" samples since then
+  reason=""
+  while [ "$(/bin/date +%s)" -lt "$end" ]; do
+    state=$(/usr/bin/nmcli -t -g GENERAL.STATE device show "$IF" 2>/dev/null | /usr/bin/cut -d ' ' -f1)
+    case "$state" in
+      100)
+        idle=0; seen=1
+        conn=$(/usr/bin/nmcli -t -g GENERAL.CONNECTION device show "$IF" 2>/dev/null)
+        if [ "${conn:-}" = "$HOT" ]; then
+          log "hotspot is back on $IF - staying in provisioning mode"
+          exit 0
+        fi
+        log "joined '${conn}' - restarting $ROBOT_UNIT"
+        /usr/bin/systemctl restart "$ROBOT_UNIT" || log "restart of $ROBOT_UNIT failed"
+        exit 0 ;;
+      30)
+        [ "$seen" = 1 ] && idle=$((idle + 1))
+        if [ "$idle" -ge 4 ]; then
+          reason="join failed (password or signal)"
+          break
+        fi ;;
+      *) idle=0; seen=1 ;;
+    esac
+    /bin/sleep 1
+  done
+  [ -n "$reason" ] || reason="no working network within ${JOIN_TIMEOUT}s"
+  log "$reason - restoring the hotspot"
+  /usr/bin/nmcli --wait 30 connection up "$HOT" ifname "$IF" >/dev/null 2>&1 \
+    || log "could not bring $HOT back on $IF"
+  exit 0
+fi
+
+# ---------------------------------------------------------------------------
+# dispatcher entry point
+# ---------------------------------------------------------------------------
+[ "$1" = "$IF" ] || exit 0
+[ "${CONNECTION_ID:-}" = "$HOT" ] || exit 0
 
 case "$2" in
-  up)   exec /usr/bin/systemctl start --no-block adeept-wifi-portal.service ;;
-  down) exec /usr/bin/systemctl stop --no-block adeept-wifi-portal.service ;;
+  up)
+    exec /usr/bin/systemctl start --no-block adeept-wifi-portal.service ;;
+  down)
+    /usr/bin/systemctl stop --no-block adeept-wifi-portal.service 2>/dev/null
+    # the AP also goes down on shutdown: nothing to apply then
+    [ "$(/usr/bin/systemctl is-system-running 2>/dev/null)" = "stopping" ] && exit 0
+    /usr/bin/setsid /bin/sh "$0" --finish "$1" </dev/null >/dev/null 2>&1 &
+    exit 0 ;;
 esac
 exit 0

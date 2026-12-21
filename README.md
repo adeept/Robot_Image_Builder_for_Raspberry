@@ -3,10 +3,7 @@
 Shared image builder for all Adeept Raspberry Pi robot repositories.
 One reusable GitHub Actions workflow + one pi-gen product stage build a
 Raspberry Pi OS **Trixie (Debian 13), 64-bit** image — `lite` (no desktop) or
-`desktop` (Raspberry Pi OS with desktop) — that contains the
-robot code, runs the robot's own `install.py` during the build, adds an
-AP-hotspot Wi-Fi provisioning portal and publishes the compressed image as a
-GitHub Release in the robot repository.
+`desktop` (Raspberry Pi OS with desktop).
 
 Robot repositories only add two tiny files (see `examples/robot-repo/`):
 
@@ -28,7 +25,7 @@ pi-gen/
     02-provision/00-run.sh                install the Wi-Fi portal, unit + NM dispatcher hook
     files/portal.py, portal.html          AP-hotspot provisioning portal (stdlib only)
     files/adeept-wifi-portal.service
-    files/50-adeept-portal                NetworkManager hook: start/stop the portal with the AP
+    files/50-adeept-portal                NetworkManager hook: start/stop the portal, apply the join result
 files/verify-image.sh                     loop-mount the built image and assert its contents
 examples/robot-repo/                      templates to copy into a robot repository
 ```
@@ -54,7 +51,6 @@ jobs:
 
 - Tag push (`v1.2.0`) → GitHub Release `v1.2.0` with `adeept-raspclaws-metal-v1.2.0.img.xz` + `.sha256`
 - Branch / manual run → pre-release `<branch>-latest` with `<image_name>-<branch>-<sha>.img.xz`
-- Use `@v1` (a tag in this repo) instead of `@main` once you start cutting releases.
 
 ### Workflow inputs
 
@@ -69,13 +65,6 @@ jobs:
 | `builder_ref` | `main` | ref of this builder repo |
 | `publish` | `true` | create/update the GitHub Release |
 
-`image_variant: desktop` adds pi-gen `stage3` (the standard Raspberry Pi OS
-with desktop: ~5.5 GB image, ~1.1 GB as `.img.xz`). Because pi-gen keeps one
-rootfs copy per stage, the build peaks around **24 GB** on disk, so the
-workflow requires **30 GB** free and fails fast otherwise. The free
-`ubuntu-24.04-arm` hosted runner only has 14 GB, so point `runner` at a larger
-or self-hosted arm64 runner for the desktop variant. Desktop builds also take
-2–4 hours.
 
 ### `packaging/image.env` keys (all optional)
 
@@ -83,9 +72,6 @@ or self-hosted arm64 runner for the desktop variant. Desktop builds also take
 `LOCALE_DEFAULT`, `KEYBOARD_KEYMAP`, `TIMEZONE_DEFAULT`, `WPA_COUNTRY`,
 `INSTALL_SCRIPT`, `ROBOT_DIR`, `EXTRA_APT`, `HOTSPOT_SSID`, `HOTSPOT_PSK`.
 
-Restrictions enforced by the workflow: `FIRST_USER_PASS` 6–32 chars of
-`[A-Za-z0-9@#%+=._-]`, `HOTSPOT_PSK` 8–32 chars of the same set,
-`HOTSPOT_SSID` ≤ 32 bytes.
 
 ## What the build does
 
@@ -102,44 +88,23 @@ Restrictions enforced by the workflow: `FIRST_USER_PASS` 6–32 chars of
    that no Wi-Fi profiles / provisioning files are baked in.
 6. Uploads the `.img.xz` + `.sha256` and publishes the GitHub Release in the robot repo.
 
-### How `install.py` is executed inside the chroot
-
-`install.py` is executed exactly as on a real Pi (`python3 install.py`,
-`SUDO_USER`/`HOME` set to the first user from `FIRST_USER_NAME`), which also
-clones `Adeept_RaspberryPi_Setup` and `Adeept_RaspberryPi_Hardware_Vision` and
-installs the apt/pip requirements. No path is hard-coded to `pi` or `/home/pi`:
-the home directory is always resolved from `/etc/passwd` for `FIRST_USER_NAME`.
-Two temporary shims in `/usr/local/sbin` make it work offline inside the chroot:
-
-- `systemctl`: ignores `daemon-reload`/`start`/`restart`/`stop`, forwards everything else
-  (`enable` works offline and creates the symlinks)
-- `reboot`: no-op (the installer reboots at the end on a real machine)
-
-The shims are removed again before the image is exported.
 
 ## Wi-Fi provisioning portal (AP hotspot)
 
 The robot already falls back to the `Adeept_Robot` hotspot (gateway `192.168.4.1`,
-password from `wifi_hotspot_manager.sh`) when no saved Wi-Fi connects. The portal
-process only lives while that hotspot is up: `/etc/NetworkManager/dispatcher.d/50-adeept-portal`
-starts `adeept-wifi-portal.service` on the hotspot `up` event and stops it on `down`,
-so nothing keeps polling once the robot is on the customer's network (binding
-`192.168.4.1:80` also fails on any other network). While running it serves a page on
-`http://192.168.4.1/`:
+password from `wifi_hotspot_manager.sh`) when no saved Wi-Fi connects. While running it serves a page on
+`http://192.168.4.1/` and answers exactly three things:
 
-- lists nearby SSIDs (nmcli scan) with a manual SSID field as fallback
-- on submit: `nmcli connection add/modify/up` with the password, saves it with
-  `connection.autoconnect yes`; the AP drops and the Pi joins the network
-- on failure: brings the hotspot back and shows the error; credentials are never
-  baked into the image
+| endpoint | purpose |
+| --- | --- |
+| `GET /api/info` | hostname for the page header |
+| `GET /api/scan` | nearby SSIDs (nmcli scan), hotspot excluded |
+| `POST /api/connect` | validate in, save the profile, start the join |
 
-## Before the first push: checklist
 
-- Repository must be **public** for the free `ubuntu-24.04-arm` hosted runner.
-- Create a tag `v1` (`git tag v1 && git push origin v1`) and point robot repos at `@v1`.
-- Only run this workflow on `push`/`workflow_dispatch` from trusted refs; never attach a
-  self-hosted runner to a public repository that runs workflow code from forks.
-- Release asset limit on GitHub is 2 GiB per file; check the compressed size in the build log.
+The verdict is logged with `logger -t adeept-portal`, so
+`journalctl -t adeept-portal` shows which branch ran.
+
 
 ## Local notes
 

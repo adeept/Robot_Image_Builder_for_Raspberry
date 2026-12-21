@@ -11,6 +11,10 @@ ADEEPT_PORTAL_GATEWAY=192.168.4.1
 ADEEPT_PORTAL_PORT=80
 ADEEPT_WIFI_IFACE=wlan0
 ADEEPT_HOSTNAME=${TARGET_HOSTNAME:-raspberrypi}
+# how long the dispatcher waits for the join to settle before it restores the AP
+ADEEPT_JOIN_TIMEOUT=20
+# the robot program restarted on success
+ADEEPT_ROBOT_UNIT=Adeept_Robot.service
 EOF
 chmod 0644 "${ROOTFS_DIR}/etc/adeept-provision.env"
 

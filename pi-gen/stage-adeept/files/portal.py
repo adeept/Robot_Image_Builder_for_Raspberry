@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Adeept Wi-Fi provisioning portal, served on the AP gateway (192.168.4.1:80).
 
-The NetworkManager dispatcher starts this process when the robot's hotspot comes
-up and stops it when the hotspot goes down, so it only ever runs while a customer
-is actually provisioning. Standard library only: it must work even if the robot
-installer failed.
+It exists only while the robot's own hotspot is up (the NetworkManager hook starts
+and stops it) and does two things: hand out the nearby network list, and store the
+customer's Wi-Fi profile + kick off the join.
+
+Everything after that belongs to /etc/NetworkManager/dispatcher.d/50-adeept-portal:
+the hotspot disappears within a second of the join and this process goes with it,
+so it never learns the outcome.
+Standard library only: it must work even if the robot installer failed.
 """
 import json
 import os
@@ -23,42 +27,18 @@ IFACE = os.environ.get("ADEEPT_WIFI_IFACE", "wlan0")
 HOSTNAME = os.environ.get("ADEEPT_HOSTNAME", "raspberrypi")
 HTML = Path(__file__).with_name("portal.html")
 
-STATE = {"state": "idle", "ssid": "", "message": "", "ip": ""}  # idle|connecting|connected|error
-LOCK = threading.Lock()
-STARTED = 0.0
+BUSY = threading.Event()  # one submission at a time
 
 
-def nmcli(*args, timeout=60):
+def nmcli(*args, timeout=30):
     return subprocess.run(["nmcli", *args], capture_output=True, text=True, timeout=timeout)
-
-
-def set_state(state, message="", ssid=None, ip=None):
-    global STARTED
-    with LOCK:
-        STATE.update(state=state, message=message)
-        if ssid is not None:
-            STATE["ssid"] = ssid
-        if ip is not None:
-            STATE["ip"] = ip
-        if state == "connecting":
-            STARTED = time.time()
-
-
-def status():
-    with LOCK:
-        payload = dict(STATE)
-    payload["seconds"] = int(time.time() - STARTED) if payload["state"] == "connecting" else 0
-    payload.update(hostname=HOSTNAME, hotspot=SSID_HOTSPOT)
-    return payload
 
 
 def scan_networks():
     """Visible SSIDs, strongest first, the hotspot itself excluded."""
     try:
-        out = subprocess.run(
-            ["nmcli", "-t", "-e", "yes", "-f", "SSID,SIGNAL,SECURITY",
-             "device", "wifi", "list", "--rescan", "yes"],
-            capture_output=True, text=True, timeout=30).stdout
+        out = nmcli("-t", "-e", "yes", "-f", "SSID,SIGNAL,SECURITY",
+                    "device", "wifi", "list", "--rescan", "yes", timeout=30).stdout
     except Exception:
         return []
     best = {}
@@ -75,65 +55,38 @@ def scan_networks():
     return sorted(best.values(), key=lambda n: n["signal"], reverse=True)
 
 
-def friendly(text):
-    low = (text or "").lower()
-    if "secrets were required" in low or "no secrets" in low or "wireless-security" in low:
-        return "Incorrect password. Please check it and try again."
-    if "no network with ssid" in low or "ssid not found" in low:
-        return "Network not found. Move the robot closer to the router and scan again."
-    if "timed out" in low or "timeout" in low:
-        return "The connection timed out. Please try again."
-    return (text or "Connection failed").strip()
+def save_profile(ssid, password):
+    """Create or replace the NetworkManager profile. Never touches the radio."""
+    nmcli("connection", "delete", ssid, timeout=20)  # a stale password must not win
+    r = nmcli("connection", "add", "type", "wifi", "con-name", ssid,
+              "ifname", IFACE, "ssid", ssid, timeout=30)
+    if r.returncode:
+        raise RuntimeError(r.stderr.strip() or "could not save the Wi-Fi settings")
+    nmcli("connection", "modify", ssid, "connection.autoconnect", "yes",
+          "ipv4.method", "auto", timeout=20)
+    if password:
+        r = nmcli("connection", "modify", ssid, "wifi-sec.key-mgmt", "wpa-psk",
+                  "wifi-sec.psk", password, timeout=20)
+        if r.returncode:
+            raise RuntimeError(r.stderr.strip() or "could not save the password")
 
 
-def ipv4_of(ssid, tries=8):
-    """Wait briefly for the DHCP lease to land."""
-    for _ in range(tries):
-        try:
-            out = nmcli("-g", "IP4.ADDRESS", "connection", "show", ssid, timeout=15).stdout
-        except Exception:
-            out = ""
-        for line in out.splitlines():
-            if line.strip():
-                return line.strip().split("/")[0]
-        time.sleep(1)
-    return ""
+def start_join(ssid):
+    """Bring the profile up; the radio switches to the customer's network here.
 
-
-def join(ssid, password):
-    """Refresh the NetworkManager profile and join the network."""
-    set_state("connecting", "Joining %s ..." % ssid, ssid=ssid, ip="")
+    The reply is already on its way and the AP - with this process - is about to
+    vanish, so the result is only logged: the dispatcher decides what happens next.
+    """
     try:
-        nmcli("connection", "delete", ssid, timeout=20)  # a stale password must not win
-        r = nmcli("connection", "add", "type", "wifi", "con-name", ssid,
-                  "ifname", IFACE, "ssid", ssid, timeout=30)
+        r = nmcli("--wait", "25", "connection", "up", ssid, "ifname", IFACE, timeout=40)
         if r.returncode:
-            raise RuntimeError(r.stderr.strip() or "nmcli connection add failed")
-        nmcli("connection", "modify", ssid, "connection.autoconnect", "yes",
-              "ipv4.method", "auto", timeout=20)
-        if password:
-            r = nmcli("connection", "modify", ssid, "wifi-sec.key-mgmt", "wpa-psk",
-                      "wifi-sec.psk", password, timeout=20)
-            if r.returncode:
-                raise RuntimeError(r.stderr.strip() or "nmcli set password failed")
-        # Bringing the STA profile up replaces the AP on the same radio.
-        r = nmcli("connection", "up", ssid, "ifname", IFACE, timeout=90)
-        if r.returncode:
-            raise RuntimeError(r.stderr.strip() or "nmcli connection up failed")
-        ip = ipv4_of(ssid)
-        set_state("connected", "Joined %s." % ssid, ip=ip)
-        print("[portal] joined %s (ip=%s)" % (ssid, ip or "dhcp pending"), flush=True)
+            print("[portal] join %s: %s" % (ssid, r.stderr.strip()), flush=True)
     except Exception as exc:
-        set_state("error", friendly(str(exc)), ssid=ssid)
-        print("[portal] join %s failed: %s" % (ssid, exc), flush=True)
-        try:  # bring the hotspot back so the customer can retry
-            nmcli("connection", "up", SSID_HOTSPOT, "ifname", IFACE, timeout=30)
-        except Exception:
-            pass
+        print("[portal] join %s: %s" % (ssid, exc), flush=True)
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "AdeeptProvision/2.0"
+    server_version = "AdeeptProvision/3.0"
     PROBES = ("/generate_204", "/hotspot-detect.html", "/connecttest.txt", "/ncsi.txt")
 
     def _send(self, code, body, ctype="application/json; charset=utf-8"):
@@ -154,10 +107,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, HTML.read_text(encoding="utf-8"), "text/html; charset=utf-8")
             except OSError:
                 self._send(500, "portal page missing", "text/plain; charset=utf-8")
+        elif path == "/api/info":
+            self._json({"hostname": HOSTNAME, "hotspot": SSID_HOTSPOT})
         elif path == "/api/scan":
             self._json({"networks": scan_networks()})
-        elif path == "/api/status":
-            self._json(status())
         elif path in self.PROBES:  # captive-portal probes land on the setup page
             self.send_response(302)
             self.send_header("Location", "http://%s/" % GATEWAY)
@@ -166,12 +119,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, "not found", "text/plain; charset=utf-8")
 
     def do_POST(self):
-        path = self.path.split("?", 1)[0]
-        if path == "/api/reset":
-            set_state("idle")
-            self._json({"ok": True})
-            return
-        if path != "/api/connect":
+        if self.path.split("?", 1)[0] != "/api/connect":
             self._json({"ok": False, "message": "not found"}, 404)
             return
         try:
@@ -182,18 +130,29 @@ class Handler(BaseHTTPRequestHandler):
         ssid = str(body.get("ssid", "")).strip()
         password = str(body.get("password", ""))
         if not ssid or len(ssid.encode("utf-8")) > 32 or "\n" in ssid:
-            self._json({"ok": False, "message": "Invalid SSID"}, 400)
+            self._json({"ok": False, "message": "Invalid network name"}, 400)
             return
         if password and not 8 <= len(password) <= 63:
             self._json({"ok": False, "message": "Wi-Fi password must be 8-63 characters"}, 400)
             return
-        with LOCK:
-            busy = STATE["state"] == "connecting"
-        if busy:
+        if ssid == SSID_HOTSPOT:  # the profile is replaced on every attempt
+            self._json({"ok": False, "message": "That is the robot's own hotspot, enter your home network"}, 400)
+            return
+        if BUSY.is_set():
             self._json({"ok": False, "message": "Already connecting, please wait"}, 409)
             return
-        threading.Thread(target=join, args=(ssid, password), daemon=True).start()
-        self._json({"ok": True, "message": "Joining %s ..." % ssid})
+        BUSY.set()
+        try:
+            save_profile(ssid, password)
+        except Exception as exc:
+            BUSY.clear()  # let the customer correct it and try again
+            lines = str(exc).strip().splitlines()
+            print("[portal] save %s failed: %s" % (ssid, exc), flush=True)
+            self._json({"ok": False, "message": lines[0] if lines else "Could not save the Wi-Fi settings"}, 400)
+            return
+        # Answer first: what follows takes the radio (and this process) away.
+        self._json({"ok": True})
+        threading.Thread(target=start_join, args=(ssid,), daemon=True).start()
 
     def log_message(self, fmt, *args):
         print("[portal] " + (fmt % args), flush=True)
