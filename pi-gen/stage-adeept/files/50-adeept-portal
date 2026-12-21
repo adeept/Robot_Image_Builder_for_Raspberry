@@ -5,10 +5,6 @@
 #   down - stop it, then apply what the join did:
 #            joined  -> restart the robot program on the new address
 #            failed  -> bring the hotspot back (provisioning mode again)
-#
-# The decision runs in a detached copy of this script (--finish) for two reasons:
-# NetworkManager must not wait for it, and it has to outlive the portal, which is
-# stopped on "down" together with the "nmcli connection up" in its cgroup.
 [ -r /etc/adeept-provision.env ] && . /etc/adeept-provision.env
 
 IF="${ADEEPT_WIFI_IFACE:-wlan0}"

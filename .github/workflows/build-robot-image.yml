@@ -1,10 +1,5 @@
 name: Build Robot Image
 
-# Reusable builder: pi-gen (arm64) + GitHub Actions -> one .img.xz Release asset.
-# Called from a robot repository by tag (a release) or by hand (a prerelease).
-#   permissions: contents: write   (the caller must grant it)
-#   secrets: inherit               (only for a private builder copy)
-
 on:
   workflow_call:
     inputs:

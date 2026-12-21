@@ -2,7 +2,6 @@
 # Mount a built .img.xz read-only (loop) and assert the robot installer really
 # produced what we expect. Prints one line per check and a summary.
 #
-#   ROBOT_DIR=Adeept_RaspClaws-Metal FIRST_USER_NAME=adeept verify-image.sh x.img.xz
 set -uo pipefail
 
 [ $# -ge 1 ] || { echo "usage: verify-image.sh <image.img.xz>" >&2; exit 2; }

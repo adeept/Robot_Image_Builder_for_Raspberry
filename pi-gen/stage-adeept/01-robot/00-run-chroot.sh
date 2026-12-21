@@ -1,6 +1,4 @@
 #!/bin/bash
-# Inside the chroot: run the robot installer exactly as a customer would, with
-# two shims for the few calls that cannot work without a booted systemd.
 set -uo pipefail
 export DEBIAN_FRONTEND=noninteractive
 

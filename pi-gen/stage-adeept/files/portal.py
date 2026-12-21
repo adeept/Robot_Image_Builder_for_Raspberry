@@ -1,14 +1,5 @@
 #!/usr/bin/env python3
 """Adeept Wi-Fi provisioning portal, served on the AP gateway (192.168.4.1:80).
-
-It exists only while the robot's own hotspot is up (the NetworkManager hook starts
-and stops it) and does two things: hand out the nearby network list, and store the
-customer's Wi-Fi profile + kick off the join.
-
-Everything after that belongs to /etc/NetworkManager/dispatcher.d/50-adeept-portal:
-the hotspot disappears within a second of the join and this process goes with it,
-so it never learns the outcome.
-Standard library only: it must work even if the robot installer failed.
 """
 import json
 import os
@@ -72,11 +63,6 @@ def save_profile(ssid, password):
 
 
 def start_join(ssid):
-    """Bring the profile up; the radio switches to the customer's network here.
-
-    The reply is already on its way and the AP - with this process - is about to
-    vanish, so the result is only logged: the dispatcher decides what happens next.
-    """
     try:
         r = nmcli("--wait", "25", "connection", "up", ssid, "ifname", IFACE, timeout=40)
         if r.returncode:

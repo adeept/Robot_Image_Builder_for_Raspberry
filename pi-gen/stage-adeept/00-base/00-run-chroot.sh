@@ -27,8 +27,7 @@ polkit.addRule(function(action, subject) {
 });
 EOF
 
-# I2C (Robot HAT / PCA9685 / OLED / ADS7830) and SPI (WS2812). install.py enables
-# both through raspi-config too; this is the safety net if that step fails.
+# I2C and SPI. 
 BOOT_CONFIG=/boot/firmware/config.txt
 [ -f "${BOOT_CONFIG}" ] || BOOT_CONFIG=/boot/config.txt
 for opt in dtparam=i2c_arm=on dtparam=spi=on; do
