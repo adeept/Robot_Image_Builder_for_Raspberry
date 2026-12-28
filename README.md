@@ -2,13 +2,16 @@
 
 Shared image builder for all Adeept Raspberry Pi robot repositories.
 One reusable GitHub Actions workflow + one pi-gen product stage build a
-Raspberry Pi OS **Trixie (Debian 13), 64-bit** image — `lite` (no desktop) or
-`desktop` (Raspberry Pi OS with desktop).
+Raspberry Pi OS **Trixie (Debian 13), 64-bit** image — `lite` (no desktop).
 
 Robot repositories only add two tiny files (see `examples/robot-repo/`):
 
 - `.github/workflows/build-image.yml` — calls the reusable workflow
 - `packaging/image.env` (optional) — product overrides (hostname, password, hotspot SSID, ...)
+
+## Documentation
+
+- [docs/getting-started.md](docs/getting-started.md) — download, flash, join Wi-Fi, log in
 
 ## Layout
 
@@ -28,6 +31,7 @@ pi-gen/
     files/50-adeept-portal                NetworkManager hook: start/stop the portal, apply the join result
 files/verify-image.sh                     loop-mount the built image and assert its contents
 examples/robot-repo/                      templates to copy into a robot repository
+docs/                                     customer and maintainer documentation
 ```
 
 ## Calling it from a robot repository
@@ -73,22 +77,6 @@ jobs:
 `INSTALL_SCRIPT`, `ROBOT_DIR`, `EXTRA_APT`, `HOTSPOT_SSID`, `HOTSPOT_PSK`.
 
 
-## What the build does
-
-1. Checks out the calling robot repo, this builder repo and `RPi-Distro/pi-gen@arm64`.
-2. Copies `stage-adeept` into pi-gen, drops the robot source (without `.git`) into
-   `01-robot/files/robot`, marks `SKIP_IMAGES` on every stage before the product stage
-   so only `stage-adeept` exports an image.
-3. Writes `pi-gen/config` from `config.base` + injected product values, the `STAGE_LIST`
-   for the chosen `image_variant`, and build metadata
-   (robot / setup / vision / pi-gen commit SHAs, build date).
-4. Runs `sudo ./build-docker.sh` on the runner (native arm64 build).
-5. Unpacks and loop-mounts the image with `files/verify-image.sh`, which checks the robot
-   code, services, portal, Python packages, SPI/I2C in `config.txt`, release metadata and
-   that no Wi-Fi profiles / provisioning files are baked in.
-6. Uploads the `.img.xz` + `.sha256` and publishes the GitHub Release in the robot repo.
-
-
 ## Wi-Fi provisioning portal (AP hotspot)
 
 The robot already falls back to the `Adeept_Robot` hotspot (gateway `192.168.4.1`,
@@ -104,13 +92,3 @@ password from `wifi_hotspot_manager.sh`) when no saved Wi-Fi connects. While run
 
 The verdict is logged with `logger -t adeept-portal`, so
 `journalctl -t adeept-portal` shows which branch ran.
-
-
-## Local notes
-
-- Stage scripts are stored without the executable bit when committed from Windows; the
-  workflow runs `chmod +x` on every `*.sh` after copying into pi-gen.
-- Files created during a build (`pi-gen/work`, `pi-gen/deploy`, the robot source copy)
-  are ignored via `.gitignore`.
-- To try pi-gen locally on Linux/ARM: copy the stage like the workflow does, write
-  `pi-gen/config`, then `sudo ./build.sh` or `sudo ./build-docker.sh` inside pi-gen.
