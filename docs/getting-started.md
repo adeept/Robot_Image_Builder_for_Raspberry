@@ -32,9 +32,9 @@ download the image for the version you want.
 
 | Product | Repository | `image_name` | Hostname | Default variant | Download |
 | --- | --- | --- | --- | --- | --- |
-| ADR015-RaspClaws Metal | `adeept/Adeept_RaspClaws-Metal` | `adeept-raspclaws-metal` | `RaspClaws` | lite | [Releases](https://github.com/adeept/Adeept_RaspClaws-Metal/releases) |
-| ADR019-PiCar Pro V2.0 | `adeept/Adeept_PiCar-Pro` | `adeept-picar-pro` | `PiCarPro` | lite | [Releases](https://github.com/adeept/Adeept_PiCar-Pro/releases) |
-| ADR034-RaspTank Metal | `adeept/Adeept_RaspTank_Metal` | `adeept-rasptank-metal` | `RaspTank` | lite | [Releases](https://github.com/adeept/Adeept_RaspTank_Metal/releases) |
+| ADR015-RaspClaws Metal | `adeept/Adeept_RaspClaws-Metal` | `adeept-raspclaws-metal` | `RaspClaws` | lite | <a href="https://github.com/adeept/Adeept_RaspClaws-Metal/releases" target="_blank" rel="noopener noreferrer">Releases &#8599;</a> |
+| ADR019-PiCar Pro V2.0 | `adeept/Adeept_PiCar-Pro` | `adeept-picar-pro` | `PiCarPro` | lite | <a href="https://github.com/adeept/Adeept_PiCar-Pro/releases" target="_blank" rel="noopener noreferrer">Releases &#8599;</a> |
+| ADR034-RaspTank Metal | `adeept/Adeept_RaspTank_Metal` | `adeept-rasptank-metal` | `RaspTank` | lite | <a href="https://github.com/adeept/Adeept_RaspTank_Metal/releases" target="_blank" rel="noopener noreferrer">Releases &#8599;</a> |
 
 Each release contains two files:
 
