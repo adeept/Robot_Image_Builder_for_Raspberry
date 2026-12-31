@@ -32,10 +32,10 @@ download the image for the version you want.
 
 | Product | Repository | `image_name` | Hostname | Default variant | Download |
 | --- | --- | --- | --- | --- | --- |
+| ADR012-PiCar-B Metal | `adeept/Adeept_PiCar-B-Metal` | `adeept-picar-b-metal` | `PiCar-B-Metal` | lite | [Releases](https://github.com/adeept/Adeept_PiCar-B-Metal/releases) |
 | ADR015-RaspClaws Metal | `adeept/Adeept_RaspClaws-Metal` | `adeept-raspclaws-metal` | `RaspClaws` | lite | [Releases](https://github.com/adeept/Adeept_RaspClaws-Metal/releases) |
 | ADR019-PiCar Pro V2.0 | `adeept/Adeept_PiCar-Pro` | `adeept-picar-pro` | `PiCarPro` | lite | [Releases](https://github.com/adeept/Adeept_PiCar-Pro/releases) |
 | ADR034-RaspTank Metal | `adeept/Adeept_RaspTank_Metal` | `adeept-rasptank-metal` | `RaspTank` | lite | [Releases](https://github.com/adeept/Adeept_RaspTank_Metal/releases) |
-
 Each release contains two files:
 
 - `<image_name>-<version>.img.xz` — the image
